@@ -43,8 +43,8 @@ const editUserSchema = z.object({
   email: z.string().email('Email inválido.'),
   role: z.enum(roles as any),
   avatarUrl: z.string().optional(),
-  phone: z.string().min(1, 'Teléfono requerido.'),
-  address: z.string().min(5, 'La dirección debe tener al menos 5 caracteres.'),
+  phone: z.string().optional().default(''),
+  address: z.string().optional().default(''),
   razonSocial: z.string().optional(),
   rif: z.string().optional(),
   assignedSalespersonId: z.string().optional(),
@@ -68,7 +68,8 @@ export function EditUserDialog({ user, isOpen, onOpenChange, title, description 
   const { user: authUser, profile: currentUser } = useUser();
   const isManager = ['superadmin', 'admin', 'gerencia'].includes(currentUser?.role || '');
 
-  const customerRef = useMemoFirebase(() => (firestore && user.role === 'cliente') ? doc(firestore, 'customers', user.id) : null, [firestore, user.id, user.role]);
+  const targetCustomerId = user.associatedCustomerId || user.id;
+  const customerRef = useMemoFirebase(() => (firestore && user.role === 'cliente' && targetCustomerId) ? doc(firestore, 'customers', targetCustomerId) : null, [firestore, targetCustomerId, user.role]);
   const { data: customerDoc } = useDoc<Customer>(customerRef);
 
   const usersQuery = useMemoFirebase(() => (firestore && authUser) ? query(collection(firestore, 'users'), limit(500)) : null, [firestore, authUser]);
@@ -84,13 +85,13 @@ export function EditUserDialog({ user, isOpen, onOpenChange, title, description 
   const { control, handleSubmit, formState: { errors, isSubmitting }, reset, watch } = useForm<EditUserFormValues>({
     resolver: zodResolver(editUserSchema),
     defaultValues: {
-      name: user.name,
+      name: user.name || '',
       identityCard: user.identityCard || '',
-      email: user.email,
+      email: user.email || '',
       role: user.role,
-      avatarUrl: user.avatarUrl,
-      phone: user.phone,
-      address: user.address,
+      avatarUrl: user.avatarUrl || '',
+      phone: user.phone || '',
+      address: user.address || '',
       razonSocial: '',
       rif: '',
       assignedSalespersonId: '',
@@ -142,11 +143,11 @@ export function EditUserDialog({ user, isOpen, onOpenChange, title, description 
           const safeCreditLimit = isManager ? (data.creditLimit || 0) : (customerDoc?.creditLimit || 0);
           const safeSpId = isManager ? (data.assignedSalespersonId || '') : (customerDoc?.assignedSalespersonId || authUser.uid);
           const sp = salespeople.find(s => s.id === safeSpId);
-          const cRef = doc(firestore, 'customers', user.id);
+          const cRef = doc(firestore, 'customers', targetCustomerId);
           transaction.set(cRef, {
             razonSocial: data.razonSocial || '',
             rif: data.rif || '',
-            address: data.address,
+            address: data.address || '',
             email: data.email,
             phone: data.phone || '',
             creditLimit: safeCreditLimit,
@@ -249,7 +250,7 @@ export function EditUserDialog({ user, isOpen, onOpenChange, title, description 
                             <Select disabled={!isManager} onValueChange={field.onChange} value={field.value}>
                                 <SelectTrigger className="h-11 rounded-xl bg-slate-50 border-none shadow-inner font-bold"><SelectValue placeholder="Sin Asignar" /></SelectTrigger>
                                 <SelectContent position="popper" className="z-[200]">
-                                    {salespeople.map(s => <SelectItem key={s.id} value={s.id} className="text-[10px] font-bold uppercase">{s.name.toUpperCase()}</SelectItem>)}
+                                    {salespeople.map(s => <SelectItem key={s.id} value={s.id} className="text-[10px] font-bold uppercase">{(s.name || 'Sin Nombre').toUpperCase()}</SelectItem>)}
                                 </SelectContent>
                             </Select>
                         )} />

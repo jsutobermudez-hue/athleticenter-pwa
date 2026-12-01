@@ -393,6 +393,16 @@ export function PurchaseOrderDetailSheet({ order, isOpen, onOpenChange }: Purcha
     }
   };
 
+  const currentPOStageIndex = useMemo(() => {
+    switch (order?.status) {
+      case 'Pendiente': return 0;
+      case 'En Tránsito': return 1;
+      case 'Aduana': return 2;
+      case 'Recibido': return 3;
+      default: return 0;
+    }
+  }, [order?.status]);
+
   if (!order) return null;
 
   const PO_STAGES = [
@@ -401,16 +411,6 @@ export function PurchaseOrderDetailSheet({ order, isOpen, onOpenChange }: Purcha
     { id: 'En Aduana', label: 'En Aduana' },
     { id: 'Recibido', label: 'Recibido WAC' }
   ];
-
-  const currentPOStageIndex = useMemo(() => {
-    switch (order.status) {
-      case 'Pendiente': return 0;
-      case 'En Tránsito': return 1;
-      case 'Aduana': return 2;
-      case 'Recibido': return 3;
-      default: return 0;
-    }
-  }, [order.status]);
 
   return (
     <Sheet open={isOpen} onOpenChange={onOpenChange}>

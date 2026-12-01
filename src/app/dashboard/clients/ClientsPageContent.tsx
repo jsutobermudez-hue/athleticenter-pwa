@@ -252,6 +252,20 @@ function OrderHistoryCard({ order, firestore }: { order: Order; firestore: any }
   );
 }
 
+function toSafeDate(val: unknown): Date | null {
+  if (!val) return null;
+  if (val instanceof Date) return isNaN(val.getTime()) ? null : val;
+  if (typeof (val as { toDate?: () => Date }).toDate === 'function') {
+    const d = (val as { toDate: () => Date }).toDate();
+    return isNaN(d.getTime()) ? null : d;
+  }
+  if (typeof (val as { seconds?: number }).seconds === 'number') {
+    return new Date((val as { seconds: number }).seconds * 1000);
+  }
+  const d = new Date(val as string | number);
+  return isNaN(d.getTime()) ? null : d;
+}
+
 function CustomerDetailsSheet({ 
     customer, 
     user,
@@ -295,7 +309,8 @@ function CustomerDetailsSheet({
       }
     };
 
-    const daysInactive = customer?.lastOrderDate ? differenceInDays(new Date(), customer.lastOrderDate.toDate()) : null;
+    const lastOrderDt = toSafeDate(customer?.lastOrderDate);
+    const daysInactive = lastOrderDt ? differenceInDays(new Date(), lastOrderDt) : null;
 
     // CONSULTA EN TIEMPO REAL DE TODOS LOS PEDIDOS DEL CLIENTE SELECCIONADO
     const customerOrdersQuery = useMemoFirebase(() => {
@@ -461,19 +476,6 @@ function CustomerDetailsSheet({
         };
     }, [customerOrders]);
 
-    if (!customer) return null;
-
-    const currentLimit = customer.creditLimit || 2000;
-    const creditPercent = Math.min(100, Math.round((pendingBalance / currentLimit) * 100));
-    
-    // SCORING CREDITICIO B2B INTELIGENTE (0 - 100 PTS)
-    let score = 98;
-    if (pendingBalance > 0.05) {
-      if (daysInactive !== null && daysInactive > 30) score = 65;
-      else if (creditPercent > 80) score = 75;
-      else score = 88;
-    } else if (daysInactive !== null && daysInactive > 60) score = 80;
-
     const billableAccountSummary = useMemo(() => {
         let pendingListUSD = 0;
         let pendingDivisasUSD = 0;
@@ -492,6 +494,19 @@ function CustomerDetailsSheet({
             openInvoicesCount,
         };
     }, [customerOrders]);
+
+    if (!customer) return null;
+
+    const currentLimit = customer.creditLimit || 2000;
+    const creditPercent = Math.min(100, Math.round((pendingBalance / currentLimit) * 100));
+    
+    // SCORING CREDITICIO B2B INTELIGENTE (0 - 100 PTS)
+    let score = 98;
+    if (pendingBalance > 0.05) {
+      if (daysInactive !== null && daysInactive > 30) score = 65;
+      else if (creditPercent > 80) score = 75;
+      else score = 88;
+    } else if (daysInactive !== null && daysInactive > 60) score = 80;
 
     const handleWhatsAppClick = () => {
         const cleanPhone = formatVenezuelaPhoneE164(customer.phone || '');
@@ -515,7 +530,7 @@ function CustomerDetailsSheet({
                 <SheetHeader className="p-8 pb-6 bg-slate-900 text-white shrink-0">
                     <div className="flex items-center gap-5">
                         <div className="h-16 w-16 rounded-[1.5rem] bg-primary/20 text-primary flex items-center justify-center shadow-xl border border-primary/10 font-black text-2xl">
-                            {customer.razonSocial.charAt(0)}
+                            {(customer.razonSocial || 'C').charAt(0)}
                         </div>
                         <div className="flex-1 text-left space-y-1">
                             <div className="flex items-center gap-2">
@@ -908,8 +923,8 @@ export default function ClientsPageContent() {
 
   const usersQuery = useMemoFirebase(() => {
     if (!firestore || !currentUser || !canViewClients) return null;
-    return query(collection(firestore, 'users'), limit(queryLimit));
-  }, [firestore, currentUser, queryLimit]);
+    return query(collection(firestore, 'users'), limit(500));
+  }, [firestore, currentUser, canViewClients]);
 
   const ordersQuery = useMemoFirebase(() => {
     if (!firestore || !currentUser || !canViewClients) return null;
@@ -979,7 +994,8 @@ export default function ClientsPageContent() {
     let netDebt = 0;
 
     customers.forEach(c => {
-      const days = c.lastOrderDate ? differenceInDays(now, c.lastOrderDate.toDate()) : null;
+      const lod = toSafeDate(c.lastOrderDate);
+      const days = lod ? differenceInDays(now, lod) : null;
       const cGross = c.id ? (customerPendingBalances.grossMap.get(c.id) || 0) : 0;
       const cNet = c.id ? (customerPendingBalances.netMap.get(c.id) || 0) : 0;
       
@@ -1010,7 +1026,8 @@ export default function ClientsPageContent() {
 
     if (inactivityFilter !== 'todos') {
       items = items.filter(c => {
-        const days = c.lastOrderDate ? differenceInDays(now, c.lastOrderDate.toDate()) : null;
+        const lod = toSafeDate(c.lastOrderDate);
+        const days = lod ? differenceInDays(now, lod) : null;
         if (inactivityFilter === 'activos') return days !== null && days <= 7;
         if (inactivityFilter === 'atencion') return days !== null && days > 7 && days <= 15;
         if (inactivityFilter === 'inactivos') return days === null || days > 30;
@@ -1030,9 +1047,9 @@ export default function ClientsPageContent() {
     if (searchTerm) {
       const term = searchTerm.toLowerCase().trim();
       items = items.filter(c => 
-        c.razonSocial.toLowerCase().includes(term) || 
-        c.rif.toLowerCase().includes(term) ||
-        c.email.toLowerCase().includes(term) ||
+        (c.razonSocial || '').toLowerCase().includes(term) || 
+        (c.rif || '').toLowerCase().includes(term) ||
+        (c.email || '').toLowerCase().includes(term) ||
         (c.assignedSalespersonName || '').toLowerCase().includes(term)
       );
     }
@@ -1233,7 +1250,8 @@ export default function ClientsPageContent() {
                     </TableHeader>
                     <TableBody>
                         {isLoading && customers === null ? Array.from({ length: 3 }).map((_, i) => (<TableRow key={i}><TableCell colSpan={isAdmin ? 6 : 5} className="py-8 px-8"><Skeleton className="h-10 w-full rounded-xl" /></TableCell></TableRow>)) : filteredCustomers.length > 0 ? filteredCustomers.map((customer) => {
-                            const daysInactive = customer.lastOrderDate ? differenceInDays(new Date(), customer.lastOrderDate.toDate()) : null;
+                            const lodRow = toSafeDate(customer.lastOrderDate);
+                            const daysInactive = lodRow ? differenceInDays(new Date(), lodRow) : null;
                             const pendingDebt = customer.id ? (customerPendingBalances.grossMap.get(customer.id) || 0) : 0;
                             const pendingNetDebt = customer.id ? (customerPendingBalances.netMap.get(customer.id) || 0) : 0;
 
@@ -1241,7 +1259,7 @@ export default function ClientsPageContent() {
                             <TableRow key={customer.id} className="hover:bg-primary/5 cursor-pointer transition-colors border-b last:border-none group" onClick={() => setSelectedCustomer(customer)}>
                                 <TableCell className="py-5 pl-8">
                                   <div className="flex items-center gap-4">
-                                      <div className="h-11 w-11 rounded-2xl bg-primary/10 flex items-center justify-center text-primary font-black text-sm shadow-inner group-hover:scale-110 transition-transform">{customer.razonSocial.charAt(0)}</div>
+                                      <div className="h-11 w-11 rounded-2xl bg-primary/10 flex items-center justify-center text-primary font-black text-sm shadow-inner group-hover:scale-110 transition-transform">{(customer.razonSocial || 'C').charAt(0)}</div>
                                       <div className="flex flex-col">
                                           <span className="font-black text-sm uppercase tracking-tighter text-slate-900 leading-none">{customer.razonSocial}</span>
                                           <span className="text-[9px] font-bold text-slate-500 mt-1">{customer.email}</span>
@@ -1319,7 +1337,22 @@ export default function ClientsPageContent() {
 
       <CustomerDetailsSheet 
         customer={selectedCustomer} 
-        user={selectedCustomer && selectedCustomer.id ? usersById.get(selectedCustomer.id) || null : null}
+        user={
+          selectedCustomer && selectedCustomer.id
+            ? usersById.get(selectedCustomer.id) ||
+              allUsers?.find(u => u.associatedCustomerId === selectedCustomer.id) ||
+              ({
+                id: selectedCustomer.id,
+                name: selectedCustomer.razonSocial || 'Cliente',
+                email: selectedCustomer.email || '',
+                role: 'cliente',
+                status: selectedCustomer.status || 'Activo',
+                phone: selectedCustomer.phone || '',
+                address: selectedCustomer.address || '',
+                associatedCustomerId: selectedCustomer.id,
+              } as User)
+            : null
+        }
         pendingBalance={selectedCustomer && selectedCustomer.id ? (customerPendingBalances.grossMap.get(selectedCustomer.id) || 0) : 0}
         isOpen={!!selectedCustomer} 
         onOpenChange={(open) => !open && setSelectedCustomer(null)}
