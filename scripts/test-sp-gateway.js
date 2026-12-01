@@ -1,7 +1,7 @@
 // Prueba de seguridad del gateway de São Paulo sin enviar mensajes reales (usa un número inválido).
 const fs = require('fs');
 const env = Object.fromEntries(fs.readFileSync('.env.local', 'utf8').split(/\r?\n/).filter(l => l.includes('=') && !l.startsWith('#')).map(l => { const i = l.indexOf('='); return [l.slice(0, i).trim(), l.slice(i + 1).trim().replace(/^"|"$/g, '')]; }));
-const URL_ = 'http://35.199.85.127:3001';
+const URL_ = (env.WHATSAPP_GATEWAY_URL || 'http://35.199.85.127:3001').replace(/\/$/, '');
 const body = JSON.stringify({ number: '58000', text: 'prueba' });
 const call = async (label, key, expect) => {
   const r = await fetch(`${URL_}/api/send`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(key ? { Authorization: `Bearer ${key}` } : {}) }, body });

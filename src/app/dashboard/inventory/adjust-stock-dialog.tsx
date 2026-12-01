@@ -78,7 +78,7 @@ export function AdjustStockDialog({ product, useTriggerButton = false }: AdjustS
             message: `${operation === 'add' ? 'Ingreso' : 'Egreso'} de ${Math.abs(change)} un. por ${currentUser.name}.`,
             link: `/dashboard/inventory?sku=${product.sku}`,
             initiatorId: authUser.uid,
-            broadcast: true,
+            roles: ['admin', 'gerencia', 'deposito'],
         });
 
         toast({ title: '¡Ajuste Sincronizado!' });

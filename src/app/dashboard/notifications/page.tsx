@@ -74,14 +74,16 @@ export default function NotificationsPage() {
   // Filtrado de Notificaciones
   const filteredNotifications = useMemo(() => {
     if (!allNotifications) return [];
+    const isClientUser = currentUser?.role === 'cliente';
     return allNotifications.filter(n => {
+      if (isClientUser && n.category === 'Inventario') return false;
       const matchesSearch = n.title.toLowerCase().includes(searchTerm.toLowerCase()) || 
                             n.message.toLowerCase().includes(searchTerm.toLowerCase());
       const matchesCat = categoryFilter === 'todos' || n.category === categoryFilter;
       const matchesUnread = !onlyUnread || !n.isRead;
       return matchesSearch && matchesCat && matchesUnread;
     });
-  }, [allNotifications, searchTerm, categoryFilter, onlyUnread]);
+  }, [allNotifications, currentUser?.role, searchTerm, categoryFilter, onlyUnread]);
 
   const unreadCount = useMemo(() => {
     if (!allNotifications) return 0;

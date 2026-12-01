@@ -17,6 +17,26 @@ interface NotificationParams {
   salespersonId?: string;
   customerId?: string;
   skipWhatsApp?: boolean;
+  allowClientBroadcast?: boolean;
+}
+
+const INTERNAL_STAFF_ROLES: User['role'][] = ['admin', 'gerencia', 'superadmin', 'ventas', 'deposito'];
+
+/**
+ * Resuelve los roles destinatarios bloqueando por defecto cualquier broadcast o lista de roles
+ * que incluya 'cliente', salvo que el llamador indique explícitamente allowClientBroadcast: true.
+ */
+export function resolveNotificationRoles(params: {
+  broadcast?: boolean;
+  roles?: User['role'][];
+  allowClientBroadcast?: boolean;
+}): User['role'][] {
+  const { broadcast = false, roles = [], allowClientBroadcast = false } = params;
+  if (broadcast) {
+    return allowClientBroadcast ? [...INTERNAL_STAFF_ROLES, 'cliente'] : [...INTERNAL_STAFF_ROLES];
+  }
+  if (!roles || roles.length === 0) return [];
+  return allowClientBroadcast ? [...roles] : roles.filter((r) => r !== 'cliente');
 }
 
 /**
@@ -40,7 +60,8 @@ export async function createAppNotifications(
     roles = [], 
     broadcast = false,
     salespersonId,
-    customerId
+    customerId,
+    allowClientBroadcast = false
   } = params;
 
   const targetUserIds = new Set<string>();
@@ -61,16 +82,11 @@ export async function createAppNotifications(
       console.warn("[Notifications] Error al buscar superadministradores:", err);
     }
 
-    if (broadcast) {
-      const q = query(userRef, where('role', 'in', ['admin', 'gerencia', 'superadmin', 'ventas', 'deposito', 'cliente']), limit(500));
+    const resolvedRoles = resolveNotificationRoles({ broadcast, roles, allowClientBroadcast });
+    if (resolvedRoles.length > 0) {
+      const q = query(userRef, where('role', 'in', resolvedRoles), limit(500));
       const snap = await getDocs(q);
       snap.forEach(d => targetUserIds.add(d.id));
-    } else {
-      if (roles && roles.length > 0) {
-        const q = query(userRef, where('role', 'in', roles), limit(500));
-        const snap = await getDocs(q);
-        snap.forEach(d => targetUserIds.add(d.id));
-      }
     }
 
     // 2. Destinatarios explícitos (Vendedores, Clientes, etc.)
