@@ -31,12 +31,16 @@ import {
     Zap, 
     Box,
     MapPin,
-    Maximize2
+    Maximize2,
+    Barcode,
+    Printer
 } from 'lucide-react';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { EditProductDialog } from './edit-product-dialog';
 import { AdjustStockDialog } from './adjust-stock-dialog';
+import { isValidEan13 } from '@/lib/ean13';
+import { generateBarcodeLabelsPDF } from '@/lib/barcode-label-pdf';
 import {
   Dialog,
   DialogContent,
@@ -129,8 +133,24 @@ export function ProductDetailsSheet({ product, allOffers, isOpen, onOpenChange, 
 
                 <div className='flex-1 space-y-1 text-left'>
                     <SheetTitle className="text-2xl font-black uppercase tracking-tighter text-slate-900 leading-tight">{product.name || 'Producto'}</SheetTitle>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                         <Badge variant="outline" className="font-mono font-bold text-primary border-primary/20 bg-primary/5 uppercase text-[9px] tracking-widest h-5 px-2">SKU: {product.sku || 'N/A'}</Badge>
+                        {product.ean && isValidEan13(product.ean) && (
+                            <>
+                                <Badge variant="outline" className="font-mono font-bold text-emerald-700 border-emerald-200 bg-emerald-50 text-[9px] h-5 px-2 gap-1">
+                                    <Barcode className="h-3 w-3" /> EAN: {product.ean}
+                                </Badge>
+                                <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="outline"
+                                    onClick={() => generateBarcodeLabelsPDF([{ name: product.name, sku: product.sku, ean: product.ean!, copies: 1 }], { widthMm: 38.1, heightMm: 25.4, showBrandHeader: true, mode: 'print' })}
+                                    className="h-5 px-2 rounded-md text-[8px] font-black uppercase border-slate-300 bg-white hover:bg-slate-900 hover:text-white"
+                                >
+                                    <Printer className="h-2.5 w-2.5 mr-1" /> Etiqueta 1.5×1
+                                </Button>
+                            </>
+                        )}
                         <Badge variant="secondary" className="text-[8px] font-black uppercase bg-slate-900 text-white border-none px-2 h-5 rounded-lg shadow-sm">{product.discipline || 'ELITE'}</Badge>
                     </div>
                 </div>

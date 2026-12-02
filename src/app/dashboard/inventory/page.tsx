@@ -29,11 +29,13 @@ import {
     Eye,
     History,
     FileText,
-    Flame
+    Flame,
+    Barcode
 } from 'lucide-react';
 import { NewProductDialog } from './manage-inventory-dialog';
 import type { Product, Offer, FinancialSettings, CompanyProfile, StockMovement, PurchaseOrder } from '@/lib/definitions';
 import { RestockPriorityReportModal } from '../reports/RestockPriorityReportModal';
+import { BarcodeLabelPrintModal } from './BarcodeLabelPrintModal';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { useCollection, useFirestore, useMemoFirebase, useUser, useDoc } from '@/firebase';
 import { useCatalog } from '@/firebase/catalog-context';
@@ -104,6 +106,7 @@ function InventoryContent() {
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
   const [productToDelete, setProductToDelete] = useState<Product | null>(null);
   const [isRestockModalOpen, setIsRestockModalOpen] = useState(false);
+  const [isBarcodeModalOpen, setIsBarcodeModalOpen] = useState(false);
   const [isGeneratingAuditPdf, setIsGeneratingAuditPdf] = useState(false);
   
   const [catalogFilter, setCatalogFilter] = useState<'todos' | 'offers' | 'new' | 'active'>('todos');
@@ -361,6 +364,18 @@ function InventoryContent() {
                           PDF 100% ({inventory?.length || 0})
                       </Button>
                     </>
+                )}
+                {isStaff && (
+                    <Button
+                        type="button"
+                        variant="outline"
+                        disabled={!inventory || inventory.length === 0}
+                        onClick={() => setIsBarcodeModalOpen(true)}
+                        className="flex-1 sm:flex-none h-11 px-4 sm:px-5 rounded-xl border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100 font-black uppercase text-[9px] tracking-widest shadow-sm transition-all active:scale-95"
+                    >
+                        <Barcode className="mr-1.5 h-4 w-4 text-emerald-600" />
+                        Etiquetas EAN-13
+                    </Button>
                 )}
                 {canCreateProduct && <NewProductDialog />}
             </div>
@@ -688,6 +703,14 @@ function InventoryContent() {
           products={inventory || []}
           purchaseOrders={purchaseOrders || []}
           companyProfile={companyProfile || undefined}
+        />
+      )}
+      {isStaff && (
+        <BarcodeLabelPrintModal
+          isOpen={isBarcodeModalOpen}
+          onOpenChange={setIsBarcodeModalOpen}
+          products={inventory || []}
+          initialCategory={categoryFilter !== 'todos' ? categoryFilter : 'BICICLETAS'}
         />
       )}
     </>

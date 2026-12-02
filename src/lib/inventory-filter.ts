@@ -146,6 +146,7 @@ export function filterInventoryProducts(
         [
           p.name,
           p.sku,
+          p.ean,
           canonicalizeCategory(p.category),
           canonicalizeBrand(p.brand),
           canonicalizeDiscipline(p.discipline),

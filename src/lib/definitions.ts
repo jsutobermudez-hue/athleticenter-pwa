@@ -97,6 +97,7 @@ export interface User extends Auditable {
 
 export interface Product extends Auditable {
   sku: string;
+  ean?: string;
   name: string;
   brand?: string;
   model?: string;

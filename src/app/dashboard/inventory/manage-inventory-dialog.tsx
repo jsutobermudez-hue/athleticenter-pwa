@@ -21,6 +21,7 @@ import { Loader2, PlusCircle, Tag, Boxes, Calculator, Zap, ShieldCheck, Save, Tr
 import { useToast } from '@/hooks/use-toast';
 import type { Product, FinancialSettings, PricingStrategy } from '@/lib/definitions';
 import { useDoc, useFirestore, useUser, useMemoFirebase } from '@/firebase';
+import { useCatalog } from '@/firebase/catalog-context';
 import { doc, runTransaction, serverTimestamp, collection, setDoc } from 'firebase/firestore';
 import { ImageUploader } from '@/components/ui/image-uploader';
 import { createAppNotifications } from '@/lib/notifications';
@@ -30,9 +31,11 @@ import { Separator } from '@/components/ui/separator';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { calculatePricingTier } from '@/lib/pricing';
 import { cn } from '@/lib/utils';
+import { generateUniqueEan13, isValidEan13, sanitizeEanInput } from '@/lib/ean13';
 
 const productSchema = z.object({
   sku: z.string().min(1, 'El SKU es requerido.').max(50).transform(s => s.trim().toUpperCase()),
+  ean: z.string().optional().default('').refine((v) => !v || isValidEan13(v), 'El código EAN-13 debe tener 13 dígitos válidos.'),
   name: z.string().min(1, 'El nombre es requerido.'),
   brand: z.string().min(1, 'La marca es requerida.'),
   model: z.string().optional().default(''),
@@ -73,11 +76,12 @@ export function NewProductDialog() {
 
   const settingsRef = useMemoFirebase(() => (firestore ? doc(firestore, 'system', 'financials') : null), [firestore]);
   const { data: globalSettings } = useDoc<FinancialSettings>(settingsRef);
+  const { products: catalogProducts } = useCatalog();
   
   const { control, handleSubmit, setValue, formState: { errors }, reset } = useForm<ProductFormValues>({
     resolver: zodResolver(productSchema),
     defaultValues: {
-      sku: '', name: '', brand: '', model: '', category: '', discipline: '', warehouseLocation: '',
+      sku: '', ean: '', name: '', brand: '', model: '', category: '', discipline: '', warehouseLocation: '',
       features: '', imageUrl: '', stockLevel: 0, minStockThreshold: 5, hasSizes: false,
       sizeVariants: [{ label: 'M', stock: 0 }],
       factoryCost: 0, chinaShipping: 0, length: 10, width: 10, height: 10,
@@ -165,12 +169,16 @@ export function NewProductDialog() {
           return isNaN(n) || !isFinite(n) ? 0 : n;
         };
 
+        const existingEans = (catalogProducts || []).map(p => p.ean || '').filter(Boolean);
+        const resolvedEan = sanitizeEanInput(data.ean || '') || generateUniqueEan13(existingEans);
+
         const productRef = doc(firestore, 'products', data.sku);
         const pricingRef = doc(firestore, `products/${data.sku}/private/pricing`);
 
         const productPayload = { 
             id: data.sku, 
             sku: data.sku, 
+            ean: resolvedEan,
             name: data.name, 
             brand: data.brand, 
             model: data.model || '', 
@@ -276,6 +284,25 @@ export function NewProductDialog() {
                                 <Controller name="sku" control={control} render={({ field }) => (
                                     <Input {...field} value={field.value ?? ""} className="h-12 border-2 font-mono font-bold uppercase rounded-xl shadow-sm" />
                                 )} />
+                            </div>
+                            <div className="space-y-1.5">
+                                <div className="flex items-center justify-between px-1">
+                                    <Label className="text-[10px] font-black uppercase text-slate-500">Código EAN-13 (Auto si vacío)</Label>
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            const existingEans = (catalogProducts || []).map(p => p.ean || '').filter(Boolean);
+                                            setValue('ean', generateUniqueEan13(existingEans));
+                                        }}
+                                        className="text-[9px] font-black uppercase text-primary hover:underline"
+                                    >
+                                        ⚡ Generar Auto
+                                    </button>
+                                </div>
+                                <Controller name="ean" control={control} render={({ field }) => (
+                                    <Input {...field} value={field.value ?? ""} placeholder="Se generará automáticamente al guardar" className="h-11 bg-slate-50 border-none font-mono font-bold rounded-xl shadow-inner" />
+                                )} />
+                                {errors.ean && <p className="text-[9px] font-bold text-rose-500 px-1">{errors.ean.message}</p>}
                             </div>
                             <div className="space-y-1.5">
                                 <Label className="text-[10px] font-black uppercase text-slate-500 px-1">Nombre Comercial</Label>
