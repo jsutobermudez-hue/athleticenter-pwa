@@ -49,7 +49,8 @@ import {
   AlertTriangle,
   Package,
   Trash2,
-  Pencil
+  Pencil,
+  Barcode
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { generateOrderPDF, generatePickingListPDF, generatePackageLabelsPDF, generatePaymentReceiptPDF } from '@/lib/pdf-generator';
@@ -66,6 +67,7 @@ import { Progress } from '@/components/ui/progress';
 import { createAppNotifications } from '@/lib/notifications';
 import { OrderTimelineModal } from '@/components/dashboard/OrderTimelineModal';
 import { canUserEditOrder, EDITABLE_ORDER_STATUSES } from '@/lib/order-editing';
+import { BarcodeLabelPrintModal } from '../inventory/BarcodeLabelPrintModal';
 
 interface OrderDetailsSheetProps {
     order: Order; 
@@ -117,7 +119,25 @@ export function OrderDetailsSheet({
   const [showScanner, setShowScanner] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
   const [isPrintingLabels, setIsPrintingLabels] = useState(false);
+  const [isEanLabelsOpen, setIsEanLabelsOpen] = useState(false);
   const [isCompleting, setIsCompleting] = useState(false);
+
+  const { orderProductsForLabels, orderQuantitiesMap } = useMemo(() => {
+    const prodMap = new Map<string, any>();
+    const qtyMap: Record<string, number> = {};
+    (itemsWithProductData || []).forEach((it) => {
+      const pid = it.product?.id || it.productId || it.product?.sku;
+      if (!pid || !it.product) return;
+      if (!prodMap.has(pid)) {
+        prodMap.set(pid, { ...it.product, id: pid });
+      }
+      qtyMap[pid] = (qtyMap[pid] || 0) + Math.max(0, Number(it.quantity || 0));
+    });
+    return {
+      orderProductsForLabels: Array.from(prodMap.values()),
+      orderQuantitiesMap: qtyMap,
+    };
+  }, [itemsWithProductData]);
   const [zoomImage, setZoomImage] = useState<string | null>(null);
   const [isTimelineOpen, setIsTimelineOpen] = useState(false);
   const [simulatedMethod, setSimulatedMethod] = useState<'Zelle' | 'Binance Pay / USDT' | 'Efectivo' | 'Pago Móvil'>('Zelle');
@@ -1186,6 +1206,17 @@ export function OrderDetailsSheet({
                             </Button>
                         </div>
 
+                        {isStaff && itemsWithProductData.length > 0 && (
+                            <Button
+                                type="button"
+                                variant="outline"
+                                onClick={() => setIsEanLabelsOpen(true)}
+                                className="w-full h-9 border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-black uppercase text-[9px] tracking-widest rounded-xl shadow-sm"
+                            >
+                                <Barcode className="mr-1.5 h-3.5 w-3.5 text-emerald-600" /> ETIQUETAS EAN-13 (1.5×1)
+                            </Button>
+                        )}
+
                         {isAdmin && (
                             <Button 
                                 variant="outline"
@@ -1314,6 +1345,19 @@ export function OrderDetailsSheet({
       isOpen={isTimelineOpen} 
       onOpenChange={setIsTimelineOpen} 
     />
+    {isStaff && (
+      <BarcodeLabelPrintModal
+        isOpen={isEanLabelsOpen}
+        onOpenChange={setIsEanLabelsOpen}
+        products={orderProductsForLabels}
+        orderContext={{
+          orderId: order.id,
+          customerName: order.customerName,
+          quantitiesByProductId: orderQuantitiesMap,
+          defaultMultiplier: 2,
+        }}
+      />
+    )}
     </>
   );
 }

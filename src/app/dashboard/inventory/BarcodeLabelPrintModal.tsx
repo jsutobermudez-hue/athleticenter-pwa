@@ -57,6 +57,12 @@ interface BarcodeLabelPrintModalProps {
   products: Product[];
   initialCategory?: string;
   initialProductId?: string;
+  orderContext?: {
+    orderId: string;
+    customerName: string;
+    quantitiesByProductId: Record<string, number>;
+    defaultMultiplier?: 1 | 2;
+  };
 }
 
 export function BarcodeLabelPrintModal({
@@ -65,6 +71,7 @@ export function BarcodeLabelPrintModal({
   products,
   initialCategory,
   initialProductId,
+  orderContext,
 }: BarcodeLabelPrintModalProps) {
   const firestore = useFirestore();
   const { profile: currentUser } = useUser();
@@ -95,7 +102,19 @@ export function BarcodeLabelPrintModal({
   // Inicializar filtro al abrir
   useEffect(() => {
     if (!isOpen) return;
-    if (initialCategory && initialCategory !== 'todos') {
+    if (orderContext) {
+      setCategoryFilter('todos');
+      const mult = orderContext.defaultMultiplier || 2;
+      const next: Record<string, number> = {};
+      (products || []).forEach((p) => {
+        const key = p.id || p.sku;
+        const qty = orderContext.quantitiesByProductId[key] || 0;
+        if (p.id && p.ean && isValidEan13(p.ean) && qty > 0) {
+          next[p.id] = Math.min(500, qty * mult);
+        }
+      });
+      setCopiesMap(next);
+    } else if (initialCategory && initialCategory !== 'todos') {
       setCategoryFilter(initialCategory);
     } else if (categories.includes('BICICLETAS')) {
       setCategoryFilter('BICICLETAS');
@@ -104,10 +123,10 @@ export function BarcodeLabelPrintModal({
     }
     setSearchTerm('');
 
-    if (initialProductId) {
+    if (!orderContext && initialProductId) {
       setCopiesMap({ [initialProductId]: 1 });
     }
-  }, [isOpen, initialCategory, initialProductId, categories]);
+  }, [isOpen, initialCategory, initialProductId, categories, orderContext, products]);
 
   const filteredProducts = useMemo(() => {
     const term = searchTerm.trim().toLowerCase();
@@ -127,7 +146,7 @@ export function BarcodeLabelPrintModal({
 
   // Autoseleccionar 1 copia c/u al cambiar a categoría filtrada si copiesMap está vacío
   useEffect(() => {
-    if (!isOpen || initialProductId) return;
+    if (!isOpen || initialProductId || orderContext) return;
     const next: Record<string, number> = {};
     filteredProducts.forEach((p) => {
       if (p.id && p.ean && isValidEan13(p.ean)) {
@@ -135,7 +154,7 @@ export function BarcodeLabelPrintModal({
       }
     });
     setCopiesMap(next);
-  }, [isOpen, categoryFilter, initialProductId, filteredProducts.length]);
+  }, [isOpen, categoryFilter, initialProductId, orderContext, filteredProducts.length]);
 
   const missingEanProducts = useMemo(
     () => filteredProducts.filter((p) => !p.ean || !isValidEan13(p.ean)),
@@ -362,6 +381,42 @@ export function BarcodeLabelPrintModal({
 
         <ScrollArea className="flex-1 min-h-0 bg-white">
           <div className="p-5 sm:p-7 space-y-6">
+            {orderContext && (
+              <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-200 flex flex-wrap items-center justify-between gap-3">
+                <div className="text-xs text-emerald-950">
+                  <span className="font-black uppercase block">
+                    Pedido #{orderContext.orderId.substring(0, 12)} — {orderContext.customerName}
+                  </span>
+                  <span className="text-[11px] font-medium text-emerald-800">
+                    Cantidades calculadas según el pedido. Elige 1× o 2× etiquetas por cada bicicleta.
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  {[1, 2].map((mult) => (
+                    <Button
+                      key={mult}
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => {
+                        const next: Record<string, number> = {};
+                        (products || []).forEach((p) => {
+                          const key = p.id || p.sku;
+                          const qty = orderContext.quantitiesByProductId[key] || 0;
+                          if (p.id && p.ean && isValidEan13(p.ean) && qty > 0) {
+                            next[p.id] = Math.min(500, qty * mult);
+                          }
+                        });
+                        setCopiesMap(next);
+                      }}
+                      className="h-8 px-3 rounded-xl border-emerald-300 bg-white text-emerald-800 hover:bg-emerald-600 hover:text-white font-black text-[9px] uppercase"
+                    >
+                      {mult}× por unidad
+                    </Button>
+                  ))}
+                </div>
+              </div>
+            )}
             {/* CONFIGURACIÓN DE ETIQUETA + PREVIEW */}
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
               <div className="lg:col-span-7 p-4 sm:p-5 rounded-2xl bg-slate-50 border border-slate-100 space-y-4">
