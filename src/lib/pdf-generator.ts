@@ -1975,3 +1975,408 @@ export async function generateConsolidatedPaymentReceiptPDF({
     const dataUri = doc.output('datauristring');
     return dataUri.includes(',') ? dataUri.split(',')[1] : dataUri;
 }
+
+export type SeniatDivisasDeliveryNoteParams = {
+    orderId: string;
+    documentNumber: string;
+    controlNumber?: string;
+    issueDate?: Date | Timestamp;
+    customerName: string;
+    customerRif?: string;
+    customerAddress?: string;
+    destinationAddress?: string;
+    salespersonName?: string;
+    orderItems: OrderItemClient[];
+    companyProfile?: Partial<CompanyProfile>;
+    divisasDiscountPct?: number;
+    isNetPrice?: boolean;
+    bcvRate?: number;
+    transferReason?: string;
+    carrierName?: string;
+    driverName?: string;
+    driverId?: string;
+    vehiclePlate?: string;
+    packagesCount?: string;
+    includePhotos?: boolean;
+    preprintedMode?: boolean;
+    autoSave?: boolean;
+};
+
+/**
+ * MOTOR DE ORDEN / NOTA DE ENTREGA EN DIVISAS CON CUMPLIMIENTO SENIAT
+ * Providencia Administrativa SNAT/2011/00071 (Arts. 13, 20 y 21) + Art. 55 Ley IVA.
+ * Muestra precio unitario en divisas, subtotal por ítem y suma total en USD Divisas,
+ * con referencia normativa en Bs. a tasa oficial BCV y mención obligatoria.
+ */
+export async function generateSeniatDivisasDeliveryNotePDF({
+    orderId,
+    documentNumber,
+    controlNumber,
+    issueDate,
+    customerName,
+    customerRif,
+    customerAddress,
+    destinationAddress,
+    salespersonName,
+    orderItems,
+    companyProfile,
+    divisasDiscountPct = 25,
+    isNetPrice = false,
+    bcvRate = 936.3518,
+    transferReason = 'DESPACHO DE MERCANCÍA — FACTURACIÓN EN EL MISMO PERÍODO FISCAL (ART. 55 LEY IVA)',
+    carrierName,
+    driverName,
+    driverId,
+    vehiclePlate,
+    packagesCount,
+    includePhotos = true,
+    preprintedMode = false,
+    autoSave = true,
+}: SeniatDivisasDeliveryNoteParams): Promise<string> {
+    const doc = new jsPDF();
+    const date = issueDate instanceof Timestamp
+        ? issueDate.toDate()
+        : (issueDate instanceof Date ? issueDate : new Date());
+
+    const primaryColor: [number, number, number] = [15, 23, 42];
+    const accentColor: [number, number, number] = [37, 99, 235];
+    const emeraldColor: [number, number, number] = [5, 150, 105];
+
+    if (!preprintedMode) {
+        if (companyProfile?.logoUrl) {
+            try {
+                const base64Logo = await getBase64ImageFromUrl(companyProfile.logoUrl);
+                doc.addImage(base64Logo, 'PNG', 14, 11, 26, 26, undefined, 'FAST');
+            } catch {
+                console.warn('[PDF] Fallo al pre-cargar logo corporativo en Nota de Entrega SENIAT.');
+            }
+        }
+
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(12);
+        doc.setTextColor(accentColor[0], accentColor[1], accentColor[2]);
+        doc.text((companyProfile?.companyName || 'ATHLETICENTER, C.A.').toUpperCase(), 43, 17);
+
+        doc.setFontSize(8.5);
+        doc.text(`RIF: ${(companyProfile?.companyRif || 'J-507140202').toUpperCase()}`, 43, 22);
+
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(6.8);
+        doc.setTextColor(80);
+        const compAddr = doc.splitTextToSize(
+            (companyProfile?.companyAddress || 'AV. 117 CASA NRO 117-125 SECTOR CORITO, MARACAIBO, ZULIA ZONA POSTAL 4001').toUpperCase(),
+            84
+        );
+        doc.text(compAddr, 43, 26.5);
+        const companyPhone = (companyProfile as any)?.companyPhone;
+        if (companyPhone) {
+            doc.text(`TEL: ${companyPhone}`, 43, 35.5);
+        }
+
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(14);
+        doc.setTextColor(primaryColor[0], primaryColor[1], primaryColor[2]);
+        doc.text('ORDEN DE ENTREGA', 196, 17, { align: 'right' });
+
+        doc.setFontSize(7.5);
+        doc.setTextColor(emeraldColor[0], emeraldColor[1], emeraldColor[2]);
+        doc.text('NOTA DE ENTREGA · PAGO EN DIVISAS (USD)', 196, 22, { align: 'right' });
+
+        doc.setFontSize(9.5);
+        doc.setTextColor(accentColor[0], accentColor[1], accentColor[2]);
+        doc.text(`N° ORDEN: ${documentNumber.toUpperCase()}`, 196, 27.5, { align: 'right' });
+
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(7.2);
+        doc.setTextColor(90);
+        const controlLine = controlNumber?.trim()
+            ? `N° CONTROL: ${controlNumber.trim().toUpperCase()}  |  PEDIDO: #${orderId.toUpperCase()}`
+            : `PEDIDO REF: #${orderId.toUpperCase()}`;
+        doc.text(controlLine, 196, 32, { align: 'right' });
+        doc.text(`EMISIÓN: ${format(date, 'dd/MM/yyyy')}`, 196, 36.2, { align: 'right' });
+
+        doc.setDrawColor(primaryColor[0], primaryColor[1], primaryColor[2]);
+        doc.setLineWidth(0.5);
+        doc.line(14, 39.5, 196, 39.5);
+    } else {
+        // Modo forma libre preimpresa: respeta cabecera de imprenta autorizada y solo imprime referencia interna
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(8.5);
+        doc.setTextColor(primaryColor[0], primaryColor[1], primaryColor[2]);
+        doc.text(`ORDEN: ${documentNumber.toUpperCase()}   |   PEDIDO: #${orderId.toUpperCase()}   |   EMISIÓN: ${format(date, 'dd/MM/yyyy')}`, 196, 37.5, { align: 'right' });
+    }
+
+    // Cinta obligatoria Art. 21 PA SNAT/2011/00071
+    let curY = 42;
+    doc.setFillColor(254, 242, 242);
+    doc.setDrawColor(220, 38, 38);
+    doc.setLineWidth(0.3);
+    doc.rect(14, curY, 182, 6.2, 'FD');
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7);
+    doc.setTextColor(185, 28, 28);
+    doc.text('DOCUMENTO SIN DERECHO A CRÉDITO FISCAL — ART. 21 PROVIDENCIA ADMINISTRATIVA SNAT/2011/00071', 105, curY + 4.3, { align: 'center' });
+
+    curY += 8.2;
+
+    // Bloque Destinatario / Receptor
+    const fiscalAddr = (customerAddress || 'DIRECCIÓN FISCAL NO REGISTRADA').trim().toUpperCase();
+    const destAddr = (destinationAddress || '').trim().toUpperCase();
+    const showSeparateDest = Boolean(destAddr && destAddr !== fiscalAddr);
+    const clientBlockHeight = showSeparateDest ? 29 : 24;
+
+    doc.setFillColor(248, 250, 252);
+    doc.setDrawColor(203, 213, 225);
+    doc.rect(14, curY, 182, clientBlockHeight, 'FD');
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.2);
+    doc.setTextColor(100);
+    doc.text('DATOS DEL DESTINATARIO / RECEPTOR:', 17, curY + 4.8);
+    doc.text(`ASESOR COMERCIAL: ${(salespersonName || 'VENTA DIRECTA').toUpperCase()}`, 193, curY + 4.8, { align: 'right' });
+
+    doc.setFontSize(10);
+    doc.setTextColor(30, 41, 59);
+    doc.text((customerName || 'CLIENTE').toUpperCase(), 17, curY + 10.2);
+
+    doc.setFontSize(8);
+    doc.text(`RIF / C.I.: ${(customerRif || 'N/A').toUpperCase()}`, 17, curY + 14.8);
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(6.8);
+    doc.setTextColor(71, 85, 105);
+    const addrLines = doc.splitTextToSize(`DOMICILIO FISCAL: ${fiscalAddr}`, 176);
+    doc.text(addrLines.slice(0, 2), 17, curY + 19);
+
+    if (showSeparateDest) {
+        const destLines = doc.splitTextToSize(`DIRECCIÓN DE DESTINO: ${destAddr}`, 176);
+        doc.text(destLines.slice(0, 1), 17, curY + 26.2);
+    }
+
+    curY += clientBlockHeight + 2.5;
+
+    // Bloque Traslado y Transporte (Art. 20 / control de traslado)
+    doc.setFillColor(255, 255, 255);
+    doc.setDrawColor(203, 213, 225);
+    doc.rect(14, curY, 182, 16.5, 'FD');
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(6.8);
+    doc.setTextColor(71, 85, 105);
+    doc.text(`MOTIVO DEL TRASLADO: ${(transferReason || 'DESPACHO DE MERCANCÍA').toUpperCase()}`, 17, curY + 4.8);
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(6.8);
+    doc.setTextColor(51, 65, 85);
+    const trLine1 = `TRANSPORTISTA: ${carrierName?.trim() ? carrierName.trim().toUpperCase() : '____________________________'}   |   CHOFER: ${driverName?.trim() ? driverName.trim().toUpperCase() : '________________________'}   |   C.I.: ${driverId?.trim() ? driverId.trim().toUpperCase() : '_____________'}`;
+    const trLine2 = `PLACA VEHÍCULO: ${vehiclePlate?.trim() ? vehiclePlate.trim().toUpperCase() : '_______________'}   |   BULTOS / CAJAS: ${packagesCount?.trim() ? packagesCount.trim().toUpperCase() : '________'}   |   TARIFA: DIVISAS USD (${isNetPrice ? 'PRECIO NETO' : `DCTO ${divisasDiscountPct}% S/LISTA`})`;
+    doc.text(trLine1, 17, curY + 9.8);
+    doc.text(trLine2, 17, curY + 14.3);
+
+    const tableStartY = curY + 19;
+
+    const thumbMap = includePhotos
+        ? await preloadThumbnailMap(orderItems.map(resolveItemImageUrl))
+        : new Map<string, string>();
+
+    let totalUnits = 0;
+    let totalListUSD = 0;
+    let totalDivisasUSD = 0;
+
+    const tableRows = orderItems.map((item, idx) => {
+        const qty = Number(item.quantity || 0);
+        const listPrice = roundCurrency(item.unitPrice || item.product?.price || 0);
+        const itemIsNet = Boolean(isNetPrice || (item as any).isNetPrice);
+        const divisasUnit = itemIsNet
+            ? listPrice
+            : roundCurrency(listPrice * (1 - divisasDiscountPct / 100));
+        const rowTotalDivisas = roundCurrency(divisasUnit * qty);
+
+        totalUnits += qty;
+        totalListUSD = roundCurrency(totalListUSD + roundCurrency(listPrice * qty));
+        totalDivisasUSD = roundCurrency(totalDivisasUSD + rowTotalDivisas);
+
+        const desc = formatProductCellWithCode({
+            name: item.product?.name || 'PRODUCTO / EQUIPO',
+            sku: item.product?.sku,
+            fallbackId: item.productId || item.product?.id,
+            size: item.size,
+            metaLines: [item.product?.category ? item.product.category.trim().toUpperCase() : ''],
+        });
+
+        if (includePhotos) {
+            return [
+                (idx + 1).toString(),
+                '',
+                desc,
+                qty.toString(),
+                `$ ${divisasUnit.toFixed(2)}`,
+                `$ ${rowTotalDivisas.toFixed(2)}`,
+            ];
+        }
+        return [
+            (idx + 1).toString(),
+            desc,
+            qty.toString(),
+            `$ ${divisasUnit.toFixed(2)}`,
+            `$ ${rowTotalDivisas.toFixed(2)}`,
+        ];
+    });
+
+    const headCols = includePhotos
+        ? [['#', 'FOTO', 'PRODUCTO / CÓDIGO', 'CANT', 'P. UNIT. DIVISAS', 'TOTAL DIVISAS']]
+        : [['#', 'PRODUCTO / CÓDIGO', 'CANT', 'P. UNIT. DIVISAS', 'TOTAL DIVISAS']];
+
+    const footRow = includePhotos
+        ? [['', '', 'SUMA TOTAL DE PRODUCTOS EN DIVISAS (USD)', `${totalUnits}`, '', `$ ${totalDivisasUSD.toFixed(2)}`]]
+        : [['', 'SUMA TOTAL DE PRODUCTOS EN DIVISAS (USD)', `${totalUnits}`, '', `$ ${totalDivisasUSD.toFixed(2)}`]];
+
+    const colStyles: Record<number, any> = includePhotos
+        ? {
+            0: { cellWidth: 8, halign: 'center', fontSize: 7 },
+            1: { cellWidth: 18, halign: 'center' },
+            2: { cellWidth: 86, fontSize: 6.8 },
+            3: { cellWidth: 14, halign: 'center', fontSize: 7.5, fontStyle: 'bold' },
+            4: { cellWidth: 27, halign: 'right', fontSize: 7.2 },
+            5: { cellWidth: 29, halign: 'right', fontSize: 7.4, fontStyle: 'bold' },
+        }
+        : {
+            0: { cellWidth: 10, halign: 'center', fontSize: 7 },
+            1: { cellWidth: 102, fontSize: 6.8 },
+            2: { cellWidth: 14, halign: 'center', fontSize: 7.5, fontStyle: 'bold' },
+            3: { cellWidth: 27, halign: 'right', fontSize: 7.2 },
+            4: { cellWidth: 29, halign: 'right', fontSize: 7.4, fontStyle: 'bold' },
+        };
+
+    (doc as any).autoTable({
+        head: headCols,
+        body: tableRows,
+        foot: footRow,
+        showFoot: 'lastPage',
+        startY: tableStartY,
+        theme: 'grid',
+        headStyles: { fillColor: [15, 23, 42], textColor: [255, 255, 255], fontSize: 6.8, fontStyle: 'bold', halign: 'center' },
+        footStyles: { fillColor: [236, 253, 245], textColor: [6, 95, 70], fontSize: 7.5, fontStyle: 'bold' },
+        bodyStyles: { minCellHeight: includePhotos ? 16 : 10, valign: 'middle' },
+        columnStyles: colStyles,
+        styles: { overflow: 'linebreak', cellPadding: 1.8 },
+        didDrawCell: (data: any) => {
+            if (includePhotos && data.section === 'body' && data.column.index === 1) {
+                const item = orderItems[data.row.index];
+                if (!item) return;
+                drawThumbnailInCell(doc, data, thumbMap.get(resolveItemImageUrl(item)), 13.5);
+            }
+        },
+        margin: { top: preprintedMode ? 42 : 14, right: 14, bottom: 18, left: 14 },
+    });
+
+    let finalY = ((doc as any).lastAutoTable?.finalY || 180) + 6;
+    const pageHeightLimit = doc.internal.pageSize.getHeight() - (preprintedMode ? 22 : 16);
+    if (finalY + 66 > pageHeightLimit) {
+        doc.addPage();
+        finalY = preprintedMode ? 42 : 18;
+    }
+
+    const effBcvRate = Number(bcvRate || 936.3518);
+    const equivBsDivisas = roundCurrency(totalDivisasUSD * effBcvRate);
+
+    // Bloque izquierdo: Referencia oficial en Bolívares BCV y aclaratoria IVA / IGTF
+    doc.setFillColor(248, 250, 252);
+    doc.setDrawColor(203, 213, 225);
+    doc.rect(14, finalY, 94, 34, 'FD');
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(6.8);
+    doc.setTextColor(71, 85, 105);
+    doc.text(`REFERENCIA OFICIAL BCV (TASA: Bs. ${effBcvRate.toFixed(4)} / USD):`, 17, finalY + 5.5);
+
+    doc.setFontSize(9.5);
+    doc.setTextColor(37, 99, 235);
+    doc.text(`Bs. ${equivBsDivisas.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`, 17, finalY + 12.5);
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(6.2);
+    doc.setTextColor(100);
+    const taxNote = doc.splitTextToSize(
+        `Valor Lista BCV Ref.: $ ${totalListUSD.toFixed(2)} USD. Precios expresados en base imponible. El IVA (16%) y el IGTF (3% sobre pagos en divisas) se liquidan al emitir la factura fiscal dentro del mismo período de imposición (Art. 55 Ley IVA).`,
+        88
+    );
+    doc.text(taxNote, 17, finalY + 18);
+
+    // Bloque derecho: Total Neto en Divisas USD
+    doc.setFillColor(15, 23, 42);
+    doc.rect(112, finalY, 84, 34, 'F');
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7);
+    doc.setTextColor(148, 163, 184);
+    doc.text('TOTAL A PAGAR EN DIVISAS (USD):', 116, finalY + 7);
+
+    doc.setFontSize(15);
+    doc.setTextColor(52, 211, 153);
+    doc.text(`$ ${totalDivisasUSD.toFixed(2)} USD`, 116, finalY + 17.5);
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(6.6);
+    doc.setTextColor(226, 232, 240);
+    doc.text(`Ítems: ${orderItems.length} modelos  |  Unidades físicas: ${totalUnits}`, 116, finalY + 24.5);
+    doc.text(
+        isNetPrice
+            ? 'Tarifa: Precio Neto en Divisas'
+            : `Beneficio aplicado: -${divisasDiscountPct}% Pago en Divisas`,
+        116,
+        finalY + 29.5
+    );
+
+    // Bloque Recibido Conforme
+    const sigY = finalY + 38;
+    doc.setDrawColor(203, 213, 225);
+    doc.setLineWidth(0.35);
+
+    doc.rect(14, sigY, 88, 25, 'S');
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(6.8);
+    doc.setTextColor(15, 23, 42);
+    doc.text('ENTREGADO POR (DESPACHO / ALMACÉN)', 17, sigY + 4.8);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(6.4);
+    doc.setTextColor(100);
+    doc.text('Nombre: ______________________________________', 17, sigY + 10.5);
+    doc.text('C.I.: __________________  Fecha: ____/____/_____', 17, sigY + 16.2);
+    doc.text('Firma / Sello Despacho: ________________________', 17, sigY + 22);
+
+    doc.rect(108, sigY, 88, 25, 'S');
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(6.8);
+    doc.setTextColor(15, 23, 42);
+    doc.text('RECIBIDO CONFORME (CLIENTE / TRANSPORTISTA)', 111, sigY + 4.8);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(6.4);
+    doc.setTextColor(100);
+    doc.text('Nombre: ______________________________________', 111, sigY + 10.5);
+    doc.text('C.I. / RIF: ______________  Fecha: ____/____/_____', 111, sigY + 16.2);
+    doc.text('Firma y Sello Cliente: _________________________', 111, sigY + 22);
+
+    // Pie legal en todas las páginas
+    const totalPages = (doc as any).internal.getNumberOfPages();
+    const pageW = doc.internal.pageSize.getWidth();
+    const pageH = doc.internal.pageSize.getHeight();
+    for (let i = 1; i <= totalPages; i++) {
+        doc.setPage(i);
+        doc.setFontSize(6.8);
+        doc.setFont('helvetica', 'bold');
+        doc.setTextColor(185, 28, 28);
+        doc.text('SIN DERECHO A CRÉDITO FISCAL — PA SNAT/2011/00071 ART. 21', 14, pageH - 6);
+        doc.setFont('helvetica', 'normal');
+        doc.setTextColor(148, 163, 184);
+        doc.text(`Página ${i} de ${totalPages}`, pageW - 14, pageH - 6, { align: 'right' });
+    }
+
+    if (autoSave) {
+        const cleanOrderId = orderId.replace(/[^A-Za-z0-9_-]/g, '');
+        doc.save(`Orden_Entrega_Divisas_${cleanOrderId}.pdf`);
+    }
+
+    const dataUri = doc.output('datauristring');
+    return dataUri.includes(',') ? dataUri.split(',')[1] : dataUri;
+}

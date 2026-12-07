@@ -15,6 +15,7 @@ import { Client360ReportModal } from './Client360ReportModal';
 import { ClientDirectoryReportModal } from './ClientDirectoryReportModal';
 import { RestockPriorityReportModal } from './RestockPriorityReportModal';
 import { InventoryCatalogReportModal } from './InventoryCatalogReportModal';
+import { DivisasDeliveryNoteModal } from './DivisasDeliveryNoteModal';
 import { buildRestockAnalysis } from '@/lib/restock-engine';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Button } from '@/components/ui/button';
@@ -85,6 +86,7 @@ export default function ReportsPage() {
   const [isClientDirectoryOpen, setIsClientDirectoryOpen] = useState(false);
   const [isRestockReportOpen, setIsRestockReportOpen] = useState(false);
   const [isInventoryCatalogOpen, setIsInventoryCatalogOpen] = useState(false);
+  const [isDivisasDeliveryNoteOpen, setIsDivisasDeliveryNoteOpen] = useState(false);
   const [selectedClientForReport, setSelectedClientForReport] = useState<string>('');
 
   // Consultas de datos maestros (protegidas por rol)
@@ -241,6 +243,16 @@ export default function ReportsPage() {
   // Definición del Catálogo de Reportes BI
   const reportsList = [
     {
+      id: 'nota_entrega_divisas_seniat',
+      title: 'Orden / Nota de Entrega en Divisas (SENIAT)',
+      category: 'Financieros',
+      format: 'PDF SENIAT / DIVISAS',
+      description: 'Genera la Orden de Entrega por pedido con precio individual en divisas, subtotal por ítem, suma total y requisitos SENIAT (PA 0071).',
+      icon: FileCheck,
+      badgeColor: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+      action: () => setIsDivisasDeliveryNoteOpen(true)
+    },
+    {
       id: 'inventario_filtrable_pdf',
       title: 'Auditoría e Inventario 100% Completo (Había / Vendido / Deben Quedar)',
       category: 'Inventario',
@@ -361,6 +373,12 @@ export default function ReportsPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
+          <Button
+            onClick={() => setIsDivisasDeliveryNoteOpen(true)}
+            className="h-12 px-5 rounded-2xl bg-gradient-to-r from-emerald-600 to-teal-700 hover:from-emerald-700 hover:to-teal-800 text-white font-black text-xs uppercase tracking-wider shadow-lg shadow-emerald-600/20"
+          >
+            <FileCheck className="h-4 w-4 mr-2 text-emerald-100" /> Nota de Entrega Divisas (SENIAT)
+          </Button>
           <Button
             onClick={handleGenerateAiReport}
             className="h-12 px-6 rounded-2xl bg-gradient-to-r from-purple-700 to-indigo-700 hover:from-purple-800 hover:to-indigo-800 text-white font-black text-xs uppercase tracking-wider shadow-lg shadow-purple-600/20"
@@ -642,6 +660,17 @@ export default function ReportsPage() {
         orders={orders || []}
         companyProfile={companyProfile || undefined}
         bcvDiscount={globalSettings?.defaultBcvDiscount ?? 25}
+      />
+
+      {/* MODAL 5: ORDEN / NOTA DE ENTREGA EN DIVISAS (SENIAT) */}
+      <DivisasDeliveryNoteModal
+        isOpen={isDivisasDeliveryNoteOpen}
+        onOpenChange={setIsDivisasDeliveryNoteOpen}
+        customers={customers || []}
+        orders={orders || []}
+        products={products || []}
+        companyProfile={companyProfile || undefined}
+        globalSettings={globalSettings || undefined}
       />
     </div>
   );
