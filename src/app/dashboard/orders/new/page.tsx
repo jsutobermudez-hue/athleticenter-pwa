@@ -7,13 +7,14 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { useCollection, useFirestore, useMemoFirebase, useUser, useDoc, errorEmitter, FirestorePermissionError } from '@/firebase';
 import { useCatalog } from '@/firebase/catalog-context';
 import { collection, query, where, doc, serverTimestamp, runTransaction, limit, getDocs, getDoc, Timestamp } from 'firebase/firestore';
-import type { Product, Customer, OrderItemClient, Order, Offer, FinancialSettings } from '@/lib/definitions';
+import type { Product, Customer, OrderItemClient, Order, Offer, FinancialSettings, User as AppUser } from '@/lib/definitions';
 
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { ScrollArea } from '@/components/ui/scroll-area';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useToast } from '@/hooks/use-toast';
 import { cn, generateSecureEntityCode } from '@/lib/utils';
 import { Loader2, Search, Trash2, ArrowLeft, ShoppingCart, Check, ChevronsUpDown, Plus, X, Boxes, ShieldAlert, User as UserIcon, Info, ChevronDown, ChevronUp, Save, AlertTriangle, ShieldCheck, Wallet, RefreshCw, Lock, Box, CheckCircle2 } from 'lucide-react';
@@ -52,6 +53,9 @@ function NewOrderForm() {
     const [searchTerm, setSearchTerm] = useState('');
     const [isMoroso, setIsMoroso] = useState(false);
     const [bypassReason, setBypassReason] = useState('');
+    const [overdueOrdersInfo, setOverdueOrdersInfo] = useState<Array<{ id: string; balance: number; overdueDays: number }>>([]);
+    const [selectedSalespersonId, setSelectedSalespersonId] = useState('');
+    const [orderNotes, setOrderNotes] = useState('');
 
     const { products: inventory, isLoading: isLoadingInventory } = useCatalog();
 
@@ -76,6 +80,29 @@ function NewOrderForm() {
     }, [firestore, currentUser, isSalesperson, isAdmin, isUserLoading, isClient]);
 
     const { data: customers } = useCollection<Customer>(customersQuery);
+
+    const usersQuery = useMemoFirebase(() => {
+        if (isUserLoading || !firestore || !currentUser || !isAdmin) return null;
+        return query(collection(firestore, 'users'), limit(200));
+    }, [firestore, currentUser, isAdmin, isUserLoading]);
+    const { data: allUsers } = useCollection<AppUser>(usersQuery);
+
+    const salespeople = useMemo(() => {
+        if (!allUsers) return [];
+        return allUsers
+            .filter(u => ['ventas', 'admin', 'gerencia', 'superadmin'].includes(u.role) && u.status !== 'Inactivo')
+            .sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+    }, [allUsers]);
+
+    useEffect(() => {
+        if (!selectedCustomerId || !customers || !currentUser) return;
+        const cust = customers.find(c => c.id === selectedCustomerId);
+        if (cust?.assignedSalespersonId) {
+            setSelectedSalespersonId(cust.assignedSalespersonId);
+        } else if (isAdmin) {
+            setSelectedSalespersonId(currentUser.id);
+        }
+    }, [selectedCustomerId, customers, currentUser, isAdmin]);
 
     const DRAFT_KEY = useMemo(() => currentUser ? `order_draft_${currentUser.id}` : null, [currentUser]);
 
@@ -173,6 +200,11 @@ function NewOrderForm() {
     }, [searchParams, firestore, isClient, toast, inventory]);
 
     useEffect(() => {
+        let cancelled = false;
+        setIsMoroso(false);
+        setBypassReason('');
+        setOverdueOrdersInfo([]);
+
         if (firestore && selectedCustomerId && globalSettings) {
             const q = query(
                 collection(firestore, 'orders'), 
@@ -180,7 +212,9 @@ function NewOrderForm() {
                 where('status', 'in', ['Entregado', 'En Verificación'])
             );
             getDocs(q).then(snap => {
+                if (cancelled) return;
                 let moroso = false;
+                const foundOverdue: Array<{ id: string; balance: number; overdueDays: number }> = [];
                 const blockDays = globalSettings.overdueBlockDays || 35;
 
                 snap.docs.forEach(d => {
@@ -190,12 +224,21 @@ function NewOrderForm() {
                         const invoice = getInvoiceFromOrder(order);
                         if (invoice && invoice.remainingCreditDays < -blockDays) {
                             moroso = true;
+                            foundOverdue.push({
+                                id: order.id || d.id,
+                                balance,
+                                overdueDays: Math.abs(invoice.remainingCreditDays)
+                            });
                         }
                     }
                 });
                 setIsMoroso(moroso);
+                setOverdueOrdersInfo(foundOverdue);
             }).catch(() => {});
         }
+        return () => {
+            cancelled = true;
+        };
     }, [firestore, selectedCustomerId, globalSettings]);
 
     const handleQuickQuantityChange = (product: Product, newQuantity: number, size?: string) => {
@@ -277,9 +320,14 @@ function NewOrderForm() {
         const prefix = isDraft ? 'BORR' : 'P';
         const finalOrderId = generateSecureEntityCode(prefix, acronym);
         
-const safeTotalAmount = isNaN(totalAmount) ? 0 : totalAmount;
-        const spId = isSalesperson ? currentUser.id : (selectedCustomer?.assignedSalespersonId || currentUser.id);
-        const spName = isSalesperson ? currentUser.name : (selectedCustomer?.assignedSalespersonName || currentUser.name || 'Sistema');
+        const safeTotalAmount = isNaN(totalAmount) ? 0 : totalAmount;
+        const chosenSalesperson = salespeople.find(u => u.id === selectedSalespersonId);
+        const spId = isSalesperson
+            ? currentUser.id
+            : (chosenSalesperson?.id || selectedCustomer?.assignedSalespersonId || currentUser.id);
+        const spName = isSalesperson
+            ? currentUser.name
+            : (chosenSalesperson?.name || selectedCustomer?.assignedSalespersonName || currentUser.name || 'Sistema');
 
         runTransaction(firestore, async (transaction) => {
             const orderRef = doc(firestore, 'orders', finalOrderId);
@@ -313,7 +361,13 @@ const safeTotalAmount = isNaN(totalAmount) ? 0 : totalAmount;
             };
 
             if (isMoroso && isAdmin && !isDraft) {
-                orderData.bypassMoraReason = bypassReason;
+                orderData.bypassMoraReason = bypassReason.trim();
+                orderData.moraBypassed = true;
+                orderData.moraBypassedBy = currentUser.name || currentUser.email || 'Admin';
+                orderData.moraBypassedById = currentUser.id;
+            }
+            if (orderNotes.trim()) {
+                orderData.deliveryNotes = orderNotes.trim();
             }
 
             transaction.set(orderRef, orderData);
@@ -433,10 +487,25 @@ const safeTotalAmount = isNaN(totalAmount) ? 0 : totalAmount;
                     <h1 className="text-xl font-black uppercase tracking-tighter text-slate-900">Nueva Solicitud</h1>
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                     <Button variant="outline" disabled={isSavingDraft || isSubmitting || orderItems.length === 0} onClick={() => processOrder(true)} className="h-11 px-4 rounded-xl border-slate-200 font-black uppercase text-[10px] tracking-widest bg-white">
                         {isSavingDraft ? <Loader2 className="h-3.5 w-3.5 animate-spin mr-2" /> : <Save className="h-3.5 w-3.5 mr-2" />} Borrador
                     </Button>
+
+                    {isAdmin && salespeople.length > 0 && (
+                        <Select value={selectedSalespersonId} onValueChange={setSelectedSalespersonId}>
+                            <SelectTrigger className="h-11 w-[210px] rounded-xl border-2 border-slate-200 bg-white font-black uppercase text-[10px] tracking-wider text-slate-800">
+                                <SelectValue placeholder="VENDEDOR ASIGNADO..." />
+                            </SelectTrigger>
+                            <SelectContent>
+                                {salespeople.map(sp => (
+                                    <SelectItem key={sp.id} value={sp.id} className="text-[11px] font-bold uppercase">
+                                        {sp.name} ({sp.role})
+                                    </SelectItem>
+                                ))}
+                            </SelectContent>
+                        </Select>
+                    )}
 
                     {!isClient && (
                         <Popover open={isCustomerPopoverOpen} onOpenChange={setIsCustomerPopoverOpen}>
@@ -471,26 +540,40 @@ const safeTotalAmount = isNaN(totalAmount) ? 0 : totalAmount;
                 {isMoroso && (
                     <div className="space-y-3">
                         <div className={cn(
-                            "p-4 rounded-2xl flex items-center gap-3 shadow-xl",
+                            "p-4 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-2 shadow-xl",
                             isAdmin ? "bg-amber-600 text-white shadow-amber-200" : "bg-rose-600 text-white shadow-rose-200 animate-pulse"
                         )}>
-                            <Lock className="h-5 w-5" />
-                            <p className="text-[10px] font-black uppercase tracking-[0.2em]">
-                                {isAdmin 
-                                    ? `Atención: Cliente en mora crítica (+${globalSettings?.overdueBlockDays || 35} días). Ingrese justificación para proceder.` 
-                                    : `Facturación Bloqueada: Cliente en mora crítica (+${globalSettings?.overdueBlockDays || 35} días).`}
-                            </p>
+                            <div className="flex items-center gap-3">
+                                <Lock className="h-5 w-5 shrink-0" />
+                                <p className="text-[10px] font-black uppercase tracking-[0.2em]">
+                                    {isAdmin 
+                                        ? `Mora crítica (+${globalSettings?.overdueBlockDays || 35} días) — Como Admin estás autorizado para desbloquearlo dejando tu nota abajo.` 
+                                        : `Facturación Bloqueada: Cliente en mora crítica (+${globalSettings?.overdueBlockDays || 35} días).`}
+                                </p>
+                            </div>
+                            {overdueOrdersInfo.length > 0 && (
+                                <span className="text-[10px] font-mono font-bold bg-black/20 px-2.5 py-1 rounded-lg shrink-0">
+                                    {overdueOrdersInfo.map(o => `#${o.id.slice(0, 10)} ($${o.balance.toFixed(2)} · ${o.overdueDays}d)`).join(' | ')}
+                                </span>
+                            )}
                         </div>
                         {isAdmin && (
                             <div className="p-4 bg-slate-900 border border-slate-800 rounded-2xl space-y-2 shadow-lg">
-                                <label className="text-[9px] font-black uppercase text-amber-500 tracking-[0.2em] block">
-                                    Justificación de Autorización (Mora Crítica) *
-                                </label>
+                                <div className="flex items-center justify-between gap-2">
+                                    <label className="text-[9px] font-black uppercase text-amber-400 tracking-[0.2em] block">
+                                        AUTORIZACIÓN DE MORA HABILITADA (ADMIN/GERENCIA) — ESCRIBE EL MOTIVO PARA DESBLOQUEAR EL PEDIDO *
+                                    </label>
+                                    {bypassReason.trim() ? (
+                                        <span className="text-[9px] font-black uppercase text-emerald-400 flex items-center gap-1 shrink-0">
+                                            <CheckCircle2 className="h-3.5 w-3.5" /> Autorización lista ({bypassReason.trim().length} car.)
+                                        </span>
+                                    ) : null}
+                                </div>
                                 <textarea
-                                    placeholder="Escribe la razón para autorizar este pedido a pesar de la mora..."
+                                    placeholder="Ej: Autorizado por gerencia / cliente abonará esta semana..."
                                     value={bypassReason}
                                     onChange={(e) => setBypassReason(e.target.value)}
-                                    className="w-full h-16 p-3 rounded-xl bg-white/5 border border-white/10 text-[11px] text-white placeholder-slate-500 focus:outline-none focus:border-amber-500 resize-none font-bold uppercase"
+                                    className="w-full h-16 p-3 rounded-xl bg-white/5 border border-white/10 text-[11px] text-white placeholder-slate-400 focus:outline-none focus:border-amber-500 resize-none font-bold uppercase"
                                 />
                             </div>
                         )}
@@ -530,14 +613,32 @@ const safeTotalAmount = isNaN(totalAmount) ? 0 : totalAmount;
                                     </div>
                                 )}
 
-                                <Button 
-                                    className="w-full sm:w-auto h-12 px-10 font-black uppercase tracking-[0.25em] shadow-xl rounded-xl bg-slate-900 hover:bg-primary transition-all text-white text-[10px]" 
-                                    disabled={isSubmitting || isSavingDraft || orderItems.length === 0 || (isMoroso && !isAdmin) || (isMoroso && isAdmin && !bypassReason.trim())} 
-                                    onClick={() => processOrder(false)}
-                                >
-                                    {isSubmitting ? <Loader2 className="h-4 w-4 animate-spin" /> : "Enviar Solicitud"}
-                                </Button>
+                                <div className="flex flex-col items-end gap-1 w-full sm:w-auto">
+                                    <Button 
+                                        className="w-full sm:w-auto h-12 px-10 font-black uppercase tracking-[0.25em] shadow-xl rounded-xl bg-slate-900 hover:bg-primary transition-all text-white text-[10px]" 
+                                        disabled={isSubmitting || isSavingDraft || orderItems.length === 0 || (isMoroso && !isAdmin) || (isMoroso && isAdmin && !bypassReason.trim())} 
+                                        onClick={() => processOrder(false)}
+                                    >
+                                        {isSubmitting ? <Loader2 className="h-4 w-4 animate-spin" /> : "Enviar Solicitud"}
+                                    </Button>
+                                    {isMoroso && isAdmin && !bypassReason.trim() && (
+                                        <span className="text-[9px] font-black uppercase text-amber-600">
+                                            Escribe la justificación de mora arriba para habilitar
+                                        </span>
+                                    )}
+                                </div>
                             </div>
+
+                            {!isClient && (
+                                <div className="px-4 sm:px-6 pb-4 pt-0">
+                                    <Input
+                                        placeholder="NOTA / OBSERVACIÓN DEL PEDIDO (OPCIONAL — QUEDA GUARDADA EN EL EXPEDIENTE)..."
+                                        value={orderNotes}
+                                        onChange={(e) => setOrderNotes(e.target.value)}
+                                        className="h-9 rounded-xl bg-slate-50 border-slate-200 text-[10px] font-bold uppercase"
+                                    />
+                                </div>
+                            )}
 
                             <AccordionContent className="bg-slate-50/50 border-t border-slate-100">
                                 <ScrollArea className="max-h-[250px]">
