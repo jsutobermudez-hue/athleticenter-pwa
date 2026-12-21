@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { dispatchMessage } from '@/lib/whatsapp-templates';
 import {
   MoreHorizontal,
@@ -174,7 +174,12 @@ function LogisticsOrderCard({ order, onOpenDialog, onNavigateToDetails, onZoom }
             <div className="space-y-1.5">
                 <p className="text-[12px] sm:text-[11px] font-black uppercase tracking-tight text-slate-900 truncate leading-tight">{order.customerName}</p>
                 <div className="flex items-center gap-2 text-[9px] sm:text-[8px] font-bold text-slate-400 uppercase">
-                    <Calendar className="h-3.5 w-3.5 sm:h-3 sm:w-3" /> {format((order.orderDate as Timestamp).toDate(), "dd MMM, yy", { locale: es })}
+                    <Calendar className="h-3.5 w-3.5 sm:h-3 sm:w-3" /> {(() => {
+                        const rawDate = order.orderDate || order.createdAt;
+                        if (!rawDate) return 'N/D';
+                        const d = typeof (rawDate as any).toDate === 'function' ? (rawDate as any).toDate() : new Date(rawDate as any);
+                        return isNaN(d.getTime()) ? 'N/D' : format(d, "dd MMM, yy", { locale: es });
+                    })()}
                 </div>
             </div>
 
@@ -245,7 +250,7 @@ interface AdminDispatchKanbanProps {
 }
 
 export function AdminDispatchKanban({ groups, onOpenDialog, onNavigateToDetails, activeKpi = 'todos' }: AdminDispatchKanbanProps) {
-    const [openSections, setOpenSections] = useState<string[]>([]);
+    const [openSections, setOpenSections] = useState<string[]>(['Aprobado', 'En Preparación', 'Completado']);
     const [searchTerm, setSearchTerm] = useState('');
     const [carrierFilter, setCarrierFilter] = useState('todos');
     const [sortOrder, setSortOrder] = useState<'recent' | 'oldest' | 'highestAmount' | 'customerName'>('recent');
@@ -262,6 +267,32 @@ export function AdminDispatchKanban({ groups, onOpenDialog, onNavigateToDetails,
     const visibleSections = activeKpi === 'todos' 
         ? sections 
         : sections.filter(s => s.kpi === activeKpi);
+
+    useEffect(() => {
+        const term = searchTerm.toLowerCase().trim();
+        if (!term && carrierFilter === 'todos') return;
+
+        const matchingKeys = visibleSections
+            .filter(section => {
+                const rawGroup = groups[section.key as OrderStatus] || { orders: [], count: 0, total: 0 };
+                return rawGroup.orders.some(o => {
+                    const matchesSearch =
+                        !term ||
+                        (o.id || '').toLowerCase().includes(term) ||
+                        (o.customerName || '').toLowerCase().includes(term) ||
+                        (o.customerRif || '').toLowerCase().includes(term) ||
+                        (o.trackingNumber || '').toLowerCase().includes(term) ||
+                        (o.salespersonName || '').toLowerCase().includes(term);
+                    const matchesCarrier = carrierFilter === 'todos' || (o.carrier || '').toUpperCase().includes(carrierFilter.toUpperCase());
+                    return matchesSearch && matchesCarrier;
+                });
+            })
+            .map(section => section.key);
+
+        if (matchingKeys.length > 0) {
+            setOpenSections(matchingKeys);
+        }
+    }, [searchTerm, carrierFilter, groups, activeKpi]);
 
     return (
         <div className="space-y-6">
@@ -334,7 +365,13 @@ export function AdminDispatchKanban({ groups, onOpenDialog, onNavigateToDetails,
                     // FILTRADO EN VIVO Y ORDENAMIENTO CRONOLÓGICO DE ÓRDENES
                     const filteredOrders = rawGroup.orders.filter(o => {
                         const term = searchTerm.toLowerCase().trim();
-                        const matchesSearch = !term || o.id.toLowerCase().includes(term) || o.customerName.toLowerCase().includes(term) || (o.customerRif || '').toLowerCase().includes(term) || (o.trackingNumber || '').toLowerCase().includes(term);
+                        const matchesSearch =
+                            !term ||
+                            (o.id || '').toLowerCase().includes(term) ||
+                            (o.customerName || '').toLowerCase().includes(term) ||
+                            (o.customerRif || '').toLowerCase().includes(term) ||
+                            (o.trackingNumber || '').toLowerCase().includes(term) ||
+                            (o.salespersonName || '').toLowerCase().includes(term);
                         const matchesCarrier = carrierFilter === 'todos' || (o.carrier || '').toUpperCase().includes(carrierFilter.toUpperCase());
                         return matchesSearch && matchesCarrier;
                     });

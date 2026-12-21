@@ -474,7 +474,7 @@ export default function ReportsPage() {
               <SelectContent>
                 <SelectItem value="all" className="font-bold text-xs">TODOS LOS VENDEDORES</SelectItem>
                 {salespeople.map(s => (
-                  <SelectItem key={s.id} value={s.id} className="font-bold text-xs">{s.name.toUpperCase()}</SelectItem>
+                  <SelectItem key={s.id} value={s.id} className="font-bold text-xs">{(s.name || 'SIN NOMBRE').toUpperCase()}</SelectItem>
                 ))}
               </SelectContent>
             </Select>
@@ -561,7 +561,7 @@ export default function ReportsPage() {
                       <SelectContent>
                         <SelectItem value="all" className="font-bold text-xs">TODOS LOS VENDEDORES</SelectItem>
                         {salespeople.map(s => (
-                          <SelectItem key={s.id} value={s.id} className="font-bold text-xs">{s.name.toUpperCase()}</SelectItem>
+                          <SelectItem key={s.id} value={s.id} className="font-bold text-xs">{(s.name || 'SIN NOMBRE').toUpperCase()}</SelectItem>
                         ))}
                       </SelectContent>
                     </Select>

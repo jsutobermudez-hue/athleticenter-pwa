@@ -347,6 +347,16 @@ export default function AdminOrdersView() {
         return res;
     }, [allOrders, statusFilter, salespersonFilter, dateFilter, startDate, endDate, searchTerm, sortBy, sortOrder]);
 
+    useEffect(() => {
+        if (!searchTerm.trim()) return;
+        const matchingKeys = Object.entries(groups)
+            .filter(([, list]) => list.length > 0)
+            .map(([key]) => key);
+        if (matchingKeys.length > 0) {
+            setOpenSections(matchingKeys);
+        }
+    }, [searchTerm, groups]);
+
     const filteredOrders = useMemo(() => {
         if (!allOrders) return [];
         return Object.values(groups).flat();

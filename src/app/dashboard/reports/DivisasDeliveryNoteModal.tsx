@@ -54,6 +54,8 @@ export interface DivisasDeliveryNoteModalProps {
   products: Product[];
   companyProfile?: Partial<CompanyProfile>;
   globalSettings?: FinancialSettings;
+  initialCustomerId?: string;
+  initialOrderId?: string;
 }
 
 function getOrderTimestampMs(order: Order): number {
@@ -72,6 +74,8 @@ export function DivisasDeliveryNoteModal({
   products = [],
   companyProfile,
   globalSettings,
+  initialCustomerId,
+  initialOrderId,
 }: DivisasDeliveryNoteModalProps) {
   const firestore = useFirestore();
   const { toast } = useToast();
@@ -110,6 +114,34 @@ export function DivisasDeliveryNoteModal({
     return map;
   }, [products]);
 
+  const { matchedOrderById, matchedCustomerIdsByOrder } = useMemo(() => {
+    const q = searchTerm.toLowerCase().trim();
+    const customerIds = new Set<string>();
+    const customerRifs = new Set<string>();
+    const customerNames = new Set<string>();
+    let matchedOrder: Order | null = null;
+
+    if (q) {
+      for (const o of orders) {
+        const idMatch = (o.id || '').toLowerCase().includes(q);
+        const spMatch = (o.salespersonName || '').toLowerCase().includes(q);
+        if (idMatch || spMatch) {
+          if (o.customerId) customerIds.add(o.customerId);
+          if (o.customerRif) customerRifs.add(o.customerRif.toLowerCase().trim());
+          if (o.customerName) customerNames.add(o.customerName.toLowerCase().trim());
+          if (idMatch && (!matchedOrder || getOrderTimestampMs(o) > getOrderTimestampMs(matchedOrder))) {
+            matchedOrder = o;
+          }
+        }
+      }
+    }
+
+    return {
+      matchedOrderById: matchedOrder,
+      matchedCustomerIdsByOrder: { customerIds, customerRifs, customerNames },
+    };
+  }, [orders, searchTerm]);
+
   const sortedCustomers = useMemo(() => {
     const q = searchTerm.toLowerCase().trim();
     const list = [...customers].sort((a, b) =>
@@ -119,17 +151,60 @@ export function DivisasDeliveryNoteModal({
     return list.filter((c) => {
       const name = (c.razonSocial || '').toLowerCase();
       const rif = (c.rif || '').toLowerCase();
-      return name.includes(q) || rif.includes(q);
+      const sp = (c.assignedSalespersonName || '').toLowerCase();
+      const matchesDirect = name.includes(q) || rif.includes(q) || sp.includes(q);
+      const matchesOrder =
+        (c.id && matchedCustomerIdsByOrder.customerIds.has(c.id)) ||
+        (rif && matchedCustomerIdsByOrder.customerRifs.has(rif.trim())) ||
+        (name && matchedCustomerIdsByOrder.customerNames.has(name.trim()));
+      return matchesDirect || matchesOrder;
     });
-  }, [customers, searchTerm]);
+  }, [customers, searchTerm, matchedCustomerIdsByOrder]);
 
   useEffect(() => {
     if (!isOpen) return;
-    if (!selectedCustomerId && sortedCustomers.length > 0) {
-      const mango = sortedCustomers.find((c) => /mango/i.test(c.razonSocial || ''));
-      setSelectedCustomerId((mango || sortedCustomers[0]).id || '');
+    if (initialCustomerId) {
+      setSearchTerm('');
+      setSelectedCustomerId(initialCustomerId);
+      if (initialOrderId) {
+        setSelectedOrderId(initialOrderId);
+      }
     }
-  }, [isOpen, selectedCustomerId, sortedCustomers]);
+  }, [isOpen, initialCustomerId, initialOrderId]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    if (sortedCustomers.length === 0) {
+      setSelectedCustomerId('');
+      return;
+    }
+
+    if (matchedOrderById) {
+      const matchedCustomer = sortedCustomers.find(
+        (c) =>
+          c.id === matchedOrderById.customerId ||
+          (matchedOrderById.customerRif &&
+            (c.rif || '').toLowerCase().trim() === matchedOrderById.customerRif.toLowerCase().trim()) ||
+          (matchedOrderById.customerName &&
+            (c.razonSocial || '').toLowerCase().trim() === matchedOrderById.customerName.toLowerCase().trim())
+      );
+      if (matchedCustomer?.id) {
+        setSelectedCustomerId(matchedCustomer.id);
+        setSelectedOrderId(matchedOrderById.id);
+        return;
+      }
+    }
+
+    if (!selectedCustomerId || !sortedCustomers.some((c) => c.id === selectedCustomerId)) {
+      const q = searchTerm.toLowerCase().trim();
+      if (!q && !initialCustomerId) {
+        const mango = sortedCustomers.find((c) => /mango/i.test(c.razonSocial || ''));
+        setSelectedCustomerId((mango || sortedCustomers[0]).id || '');
+      } else {
+        setSelectedCustomerId(sortedCustomers[0].id || '');
+      }
+    }
+  }, [isOpen, sortedCustomers, selectedCustomerId, searchTerm, initialCustomerId, matchedOrderById]);
 
   const currentCustomer = useMemo(
     () => customers.find((c) => c.id === selectedCustomerId) || null,
@@ -367,14 +442,14 @@ export function DivisasDeliveryNoteModal({
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4 bg-slate-50 p-4 rounded-3xl border border-slate-200/80">
               <div className="space-y-1.5">
                 <Label className="text-[10px] font-black uppercase tracking-wider text-slate-500">
-                  Buscar Cliente / RIF
+                  Buscar Cliente / RIF / N° Pedido / Vendedor
                 </Label>
                 <div className="relative">
                   <Search className="h-4 w-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                   <Input
                     value={searchTerm}
                     onChange={(e) => setSearchTerm(e.target.value)}
-                    placeholder="Ej: Mango, J299682950..."
+                    placeholder="Ej: Luis, Mango, P-LUI, Fabio, J299682950..."
                     className="pl-9 h-10 rounded-xl bg-white text-xs font-bold"
                   />
                 </div>

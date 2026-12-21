@@ -23,7 +23,7 @@ import {
 } from '@/firebase';
 import { doc, updateDoc, serverTimestamp, query, collection, where, limit } from 'firebase/firestore';
 import { useRouter } from 'next/navigation';
-import type { User, Order, OrderItemClient, CompanyProfile, FinancialSettings, Customer, Payment, OrderControlSettings } from '@/lib/definitions';
+import type { User, Order, OrderItemClient, CompanyProfile, FinancialSettings, Customer, Payment, OrderControlSettings, Product } from '@/lib/definitions';
 import { formatVenezuelaPhoneE164 } from '@/lib/whatsapp-gateway';
 import {
   Loader2,
@@ -50,7 +50,8 @@ import {
   Package,
   Trash2,
   Pencil,
-  Barcode
+  Barcode,
+  FileCheck
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { generateOrderPDF, generatePickingListPDF, generatePackageLabelsPDF, generatePaymentReceiptPDF } from '@/lib/pdf-generator';
@@ -68,6 +69,7 @@ import { createAppNotifications } from '@/lib/notifications';
 import { OrderTimelineModal } from '@/components/dashboard/OrderTimelineModal';
 import { canUserEditOrder, EDITABLE_ORDER_STATUSES } from '@/lib/order-editing';
 import { BarcodeLabelPrintModal } from '../inventory/BarcodeLabelPrintModal';
+import { DivisasDeliveryNoteModal } from '../reports/DivisasDeliveryNoteModal';
 
 interface OrderDetailsSheetProps {
     order: Order; 
@@ -120,6 +122,7 @@ export function OrderDetailsSheet({
   const [isExporting, setIsExporting] = useState(false);
   const [isPrintingLabels, setIsPrintingLabels] = useState(false);
   const [isEanLabelsOpen, setIsEanLabelsOpen] = useState(false);
+  const [isDivisasNoteOpen, setIsDivisasNoteOpen] = useState(false);
   const [isCompleting, setIsCompleting] = useState(false);
 
   const { orderProductsForLabels, orderQuantitiesMap } = useMemo(() => {
@@ -1210,6 +1213,17 @@ export function OrderDetailsSheet({
                             <Button
                                 type="button"
                                 variant="outline"
+                                onClick={() => setIsDivisasNoteOpen(true)}
+                                className="w-full h-9 border-teal-200 bg-teal-50 hover:bg-teal-100 text-teal-800 font-black uppercase text-[9px] tracking-widest rounded-xl shadow-sm"
+                            >
+                                <FileCheck className="mr-1.5 h-3.5 w-3.5 text-teal-600" /> ORDEN ENTREGA DIVISAS (SENIAT)
+                            </Button>
+                        )}
+
+                        {isStaff && itemsWithProductData.length > 0 && (
+                            <Button
+                                type="button"
+                                variant="outline"
                                 onClick={() => setIsEanLabelsOpen(true)}
                                 className="w-full h-9 border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-black uppercase text-[9px] tracking-widest rounded-xl shadow-sm"
                             >
@@ -1356,6 +1370,27 @@ export function OrderDetailsSheet({
           quantitiesByProductId: orderQuantitiesMap,
           defaultMultiplier: 2,
         }}
+      />
+    )}
+    {isStaff && (
+      <DivisasDeliveryNoteModal
+        isOpen={isDivisasNoteOpen}
+        onOpenChange={setIsDivisasNoteOpen}
+        customers={[
+          (customerData || fallbackCustomer || {
+            id: order.customerId,
+            razonSocial: order.customerName,
+            rif: finalCustomerRif,
+            address: finalCustomerAddress,
+            assignedSalespersonName: order.salespersonName,
+          }) as Customer,
+        ]}
+        orders={[order]}
+        products={itemsWithProductData.map((i) => i.product).filter(Boolean) as Product[]}
+        companyProfile={companyProfile || undefined}
+        globalSettings={globalSettings || undefined}
+        initialCustomerId={customerData?.id || fallbackCustomer?.id || order.customerId}
+        initialOrderId={order.id}
       />
     )}
     </>
