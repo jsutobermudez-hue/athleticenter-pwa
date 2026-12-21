@@ -456,7 +456,7 @@ function PurchaseOrdersContent() {
     const handleConvertQuoteToPO = async (supplierName: string, productName: string, unitPrice: number, qty: number, freightUSD: number = 0) => {
       if (!firestore) return;
       try {
-        const match = catalogProducts?.find(p => p.name.toLowerCase().includes(productName.toLowerCase().slice(0, 10)));
+        const match = catalogProducts?.find(p => (p.name || '').toLowerCase().includes((productName || '').toLowerCase().slice(0, 10)));
         const fob = unitPrice * qty;
         const totalCost = fob + freightUSD;
         await addDoc(collection(firestore, 'purchaseOrders'), {

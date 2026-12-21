@@ -24,7 +24,7 @@ export function ExpressStockAdjust() {
     if (!products || !searchTerm.trim()) return [];
     const term = searchTerm.toLowerCase().trim();
     return products
-      .filter(p => p.name.toLowerCase().includes(term) || p.sku.toLowerCase().includes(term) || p.brand?.toLowerCase().includes(term))
+      .filter(p => (p.name || '').toLowerCase().includes(term) || (p.sku || '').toLowerCase().includes(term) || (p.brand || '').toLowerCase().includes(term))
       .slice(0, 4);
   }, [products, searchTerm]);
 

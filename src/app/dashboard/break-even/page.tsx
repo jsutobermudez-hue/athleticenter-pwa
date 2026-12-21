@@ -322,9 +322,9 @@ export default function BreakEvenPage() {
     const term = searchTerm.toLowerCase().trim();
     if (term) {
       list = list.filter(i => 
-        i.product.name.toLowerCase().includes(term) ||
-        (i.product.sku || '').toLowerCase().includes(term) ||
-        (i.product.brand || '').toLowerCase().includes(term)
+        (i.product?.name || '').toLowerCase().includes(term) ||
+        (i.product?.sku || '').toLowerCase().includes(term) ||
+        (i.product?.brand || '').toLowerCase().includes(term)
       );
     }
     return list;

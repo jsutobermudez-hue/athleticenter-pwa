@@ -571,9 +571,9 @@ export function ApplyToProductsDialog({
     const lowercasedTerm = searchTerm.toLowerCase();
     return allProducts.filter(
       (p) =>
-        p.name.toLowerCase().includes(lowercasedTerm) ||
-        p.sku.toLowerCase().includes(lowercasedTerm) ||
-        p.category.toLowerCase().includes(lowercasedTerm)
+        (p.name || '').toLowerCase().includes(lowercasedTerm) ||
+        (p.sku || '').toLowerCase().includes(lowercasedTerm) ||
+        (p.category || '').toLowerCase().includes(lowercasedTerm)
     );
   }, [allProducts, searchTerm]);
 

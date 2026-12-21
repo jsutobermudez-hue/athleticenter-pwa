@@ -109,8 +109,8 @@ export function InventoryProductPicker({
         const term = searchTerm.toLowerCase().trim();
         if (term) {
             items = items.filter(p => 
-                p.name.toLowerCase().includes(term) ||
-                p.sku.toLowerCase().includes(term) ||
+                (p.name || '').toLowerCase().includes(term) ||
+                (p.sku || '').toLowerCase().includes(term) ||
                 (p.brand && p.brand.toLowerCase().includes(term)) ||
                 (p.discipline && p.discipline.toLowerCase().includes(term)) ||
                 (p.category && p.category.toLowerCase().includes(term)) ||

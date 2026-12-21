@@ -689,7 +689,7 @@ function EditOrderForm() {
         const term = searchTerm.toLowerCase().trim();
         if (!term) return true;
         return (
-            p.name.toLowerCase().includes(term) ||
+            (p.name || '').toLowerCase().includes(term) ||
             (p.sku || '').toLowerCase().includes(term) ||
             (p.brand || '').toLowerCase().includes(term)
         );

@@ -16,11 +16,17 @@ export default function DashboardError({
   reset: () => void;
 }) {
   useEffect(() => {
+    console.error('[DashboardError]', error);
     // Si es un error de carga de fragmento, forzamos recarga total
-    if (error.message.toLowerCase().includes('chunk')) {
+    if ((error?.message || '').toLowerCase().includes('chunk')) {
         window.location.reload();
     }
   }, [error]);
+
+  const diagnosticSummary = [error?.name, error?.message]
+    .filter(Boolean)
+    .join(': ')
+    .slice(0, 120);
 
   return (
     <div className="flex h-[80vh] w-full flex-col items-center justify-center p-10 text-center gap-6 animate-in fade-in duration-700">
@@ -41,11 +47,26 @@ export default function DashboardError({
             >
                 <RefreshCw className="mr-2 h-4 w-4" /> REINTENTAR CARGA
             </Button>
-            <div className="flex items-center justify-center gap-2 opacity-40">
-                <ShieldCheck className="h-2 w-2" />
-                <span className="text-[8px] font-black text-slate-400 uppercase tracking-widest">
-                    ID DE DIAGNÓSTICO: {error.digest || 'LOCAL_SYNC_ERR'}
-                </span>
+            <Button
+                variant="ghost"
+                size="sm"
+                className="text-[10px] font-bold uppercase tracking-widest text-slate-500 hover:text-slate-900"
+                onClick={() => window.location.reload()}
+            >
+                Recargar página completa
+            </Button>
+            <div className="flex flex-col items-center justify-center gap-1 opacity-50">
+                <div className="flex items-center justify-center gap-2">
+                    <ShieldCheck className="h-2.5 w-2.5" />
+                    <span className="text-[8px] font-black text-slate-400 uppercase tracking-widest">
+                        ID DE DIAGNÓSTICO: {error?.digest || 'LOCAL_SYNC_ERR'}
+                    </span>
+                </div>
+                {diagnosticSummary && (
+                    <span className="text-[9px] font-mono text-slate-400 max-w-md break-words">
+                        {diagnosticSummary}
+                    </span>
+                )}
             </div>
         </div>
     </div>

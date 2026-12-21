@@ -15,6 +15,28 @@ interface CatalogContextState {
 
 const CatalogContext = createContext<CatalogContextState | undefined>(undefined);
 
+function normalizeCatalogProduct(id: string, raw: Record<string, unknown>): Product | null {
+  const rawName = typeof raw.name === 'string' ? raw.name.trim() : '';
+  const rawSku = typeof raw.sku === 'string' ? raw.sku.trim() : '';
+
+  if (!rawName && !rawSku) {
+    console.warn('[CatalogProvider] Ignoring incomplete product document:', id);
+    return null;
+  }
+
+  return {
+    ...(raw as unknown as Product),
+    id,
+    name: rawName || rawSku || id,
+    sku: rawSku || id,
+    category: typeof raw.category === 'string' ? raw.category : '',
+    brand: typeof raw.brand === 'string' ? raw.brand : '',
+    discipline: typeof raw.discipline === 'string' ? raw.discipline : '',
+    price: Number(raw.price ?? 0),
+    stockLevel: Number(raw.stockLevel ?? raw.stock ?? 0),
+  };
+}
+
 export function CatalogProvider({ children }: { children: React.ReactNode }) {
   const { firestore } = useFirebase();
   const { user } = useUser();
@@ -36,7 +58,8 @@ export function CatalogProvider({ children }: { children: React.ReactNode }) {
       (snapshot) => {
         const list: Product[] = [];
         snapshot.forEach((doc) => {
-          list.push({ id: doc.id, ...doc.data() } as Product);
+          const normalized = normalizeCatalogProduct(doc.id, doc.data() as Record<string, unknown>);
+          if (normalized) list.push(normalized);
         });
         // Sort by SKU in memory to avoid query indexing errors in Firestore
         list.sort((a, b) => String(a.sku || '').localeCompare(String(b.sku || '')));
@@ -49,7 +72,8 @@ export function CatalogProvider({ children }: { children: React.ReactNode }) {
           const snapshot = await getDocs(q);
           const list: Product[] = [];
           snapshot.forEach((doc) => {
-            list.push({ id: doc.id, ...doc.data() } as Product);
+            const normalized = normalizeCatalogProduct(doc.id, doc.data() as Record<string, unknown>);
+            if (normalized) list.push(normalized);
           });
           list.sort((a, b) => String(a.sku || '').localeCompare(String(b.sku || '')));
           setProducts(list);

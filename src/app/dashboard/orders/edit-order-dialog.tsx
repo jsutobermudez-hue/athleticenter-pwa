@@ -108,9 +108,9 @@ export function EditOrderDialog({ order, isOpen, onOpenChange, onSuccess }: Edit
     if (productSearch) {
         const term = productSearch.toLowerCase();
         filtered = filtered.filter(p => 
-            p.name.toLowerCase().includes(term) ||
-            p.sku.toLowerCase().includes(term) ||
-            p.brand?.toLowerCase().includes(term)
+            (p.name || '').toLowerCase().includes(term) ||
+            (p.sku || '').toLowerCase().includes(term) ||
+            (p.brand || '').toLowerCase().includes(term)
         );
     }
     return filtered;

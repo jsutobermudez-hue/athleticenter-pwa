@@ -470,7 +470,7 @@ function NewOrderForm() {
     const totalAmount = useMemo(() => orderItems.reduce((sum, item) => sum + item.quantity * item.unitPrice, 0), [orderItems]);
     const filteredInventory = useMemo(() => inventory?.filter(p => {
         const term = searchTerm.toLowerCase().trim();
-        return p.name.toLowerCase().includes(term) || p.sku.toLowerCase().includes(term) || p.brand?.toLowerCase().includes(term);
+        return (p.name || '').toLowerCase().includes(term) || (p.sku || '').toLowerCase().includes(term) || (p.brand || '').toLowerCase().includes(term);
     }) || [], [inventory, searchTerm]);
 
     const creditRadar = useMemo(() => {

@@ -92,7 +92,7 @@ export function AddToOrderDialog({ product, allOffers, isOpen, onOpenChange, onC
                     <>
                         <div className="text-center">
                             <Label className="text-xs">Precio Lista</Label>
-                            <p className="text-lg font-semibold text-destructive line-through">${product.price.toFixed(2)}</p>
+                            <p className="text-lg font-semibold text-destructive line-through">${Number(product.price || 0).toFixed(2)}</p>
                         </div>
                         <div className="text-center">
                             <Label className="text-xs">Precio Oferta</Label>
@@ -102,7 +102,7 @@ export function AddToOrderDialog({ product, allOffers, isOpen, onOpenChange, onC
                  ) : (
                     <div className="text-center">
                         <Label className="text-xs">Precio</Label>
-                        <p className="text-2xl font-bold text-primary">${product.price.toFixed(2)}</p>
+                        <p className="text-2xl font-bold text-primary">${Number(product.price || 0).toFixed(2)}</p>
                     </div>
                  )}
             </div>
