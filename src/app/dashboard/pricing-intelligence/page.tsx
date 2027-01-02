@@ -4,7 +4,8 @@ import React, { useState, useMemo, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import { useCollection, useFirestore, useMemoFirebase, useUser, useDoc, useStorage } from '@/firebase';
 import { uploadLargeFileToStorage } from '@/lib/large-file-upload';
-import { collection, query, limit, doc, addDoc, serverTimestamp } from 'firebase/firestore';
+import { collection, query, limit, doc, serverTimestamp, writeBatch, Timestamp } from 'firebase/firestore';
+import { addDays } from 'date-fns';
 import type { Product, FinancialSettings } from '@/lib/definitions';
 import { Card, CardContent, CardHeader, CardTitle, CardFooter } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -37,7 +38,7 @@ import {
 } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { authFetch } from '@/lib/auth-fetch';
-import { cn } from '@/lib/utils';
+import { cn, generateSecureEntityCode } from '@/lib/utils';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { matchCompetitorCatalog, type MatchedResultItem, type CompetitorExtractedItem } from '@/lib/matchingEngine';
 import { Progress } from '@/components/ui/progress';
@@ -268,28 +269,49 @@ export default function PricingIntelligencePage() {
     if (!selectedMatchItem || !selectedMatchItem.matchedProduct || !firestore || !currentUser) return;
     try {
       const discountedPrice = Number((selectedMatchItem.competitorPrice * (1 - matchDiscountPercent / 100)).toFixed(2));
+      const rawCustomerName = (clientName || 'CLIENTE MAYORISTA B2B').trim();
+      const acronym = rawCustomerName.substring(0, 3).toUpperCase().replace(/[^A-Z]/g, 'X');
+      const newQuoteId = generateSecureEntityCode('BORR', acronym);
 
-      await addDoc(collection(firestore, 'quotes'), {
-        customerName: clientName || 'CLIENTE MAYORISTA B2B',
+      const batch = writeBatch(firestore);
+      const quoteRef = doc(firestore, 'quotes', newQuoteId);
+
+      batch.set(quoteRef, {
+        id: newQuoteId,
+        customerId: '',
+        customerName: rawCustomerName,
+        customerRif: '',
         customerPhone: '',
         status: 'Borrador',
-        items: [
-          {
-            productId: selectedMatchItem.matchedProduct.id,
-            productName: selectedMatchItem.matchedProduct.name,
-            quantity: 1,
-            unitPrice: discountedPrice,
-            product: selectedMatchItem.matchedProduct
-          }
-        ],
         totalAmount: discountedPrice,
+        isNetPrice: true,
+        bcvDiscountSnapshot: 0,
+        earlyPayment7dSnapshot: 0,
+        earlyPayment15dSnapshot: 0,
+        bcvRateSnapshot: globalSettings?.bcvRate || 65.50,
         salespersonId: currentUser.id,
-        salespersonName: currentUser.name,
+        salespersonName: (currentUser.name || currentUser.email || 'Administración').trim(),
         notes: `Cotización Match-Price B2B (-${matchDiscountPercent}% respecto a la competencia $${selectedMatchItem.competitorPrice})`,
+        quoteDate: serverTimestamp(),
+        expiryDate: Timestamp.fromDate(addDays(new Date(), 15)),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp()
+      });
+
+      const itemRef = doc(collection(firestore, `quotes/${newQuoteId}/quoteItems`));
+      batch.set(itemRef, {
+        productId: selectedMatchItem.matchedProduct.id,
+        quantity: 1,
+        unitPrice: discountedPrice,
+        size: null,
+        customerId: '',
+        salespersonId: currentUser.id,
         createdAt: serverTimestamp()
       });
 
-      toast({ title: 'Cotización B2B Creada', description: `Se aplicó precio especial de $${discountedPrice} USD.` });
+      await batch.commit();
+
+      toast({ title: 'Cotización B2B Creada', description: `Folio #${newQuoteId} con precio especial de $${discountedPrice} USD.` });
       setIsQuoteModalOpen(false);
       setSelectedMatchItem(null);
       setClientName('');

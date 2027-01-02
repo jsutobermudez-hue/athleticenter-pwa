@@ -30,6 +30,7 @@ interface ProductCardProps {
   bcvDiscount?: number;
   quantityInCart?: number;
   onQuantityChange?: (product: Product, newQuantity: number, size?: string) => void;
+  allowAnyQuantity?: boolean;
 }
 
 /**
@@ -42,9 +43,10 @@ export function ProductCard({
   bcvDiscount = 30,
   quantityInCart = 0,
   onQuantityChange,
+  allowAnyQuantity = false,
 }: ProductCardProps) {
   const { profile: currentUser } = useUser();
-  const isStaff = Boolean(currentUser && ['superadmin', 'admin', 'gerencia', 'vendedor', 'deposito'].includes(currentUser.role));
+  const isStaff = Boolean(currentUser && ['superadmin', 'admin', 'gerencia', 'ventas', 'vendedor', 'deposito'].includes(currentUser.role));
 
   const { isDataSaving } = useDataSaving();
   const [imageLoaded, setImageLoaded] = useState(false);
@@ -78,7 +80,7 @@ export function ProductCard({
     e.stopPropagation();
     if (!onQuantityChange) return;
     if (product.hasSizes) { onQuantityChange(product, quantityInCart, undefined); return; }
-    if (quantityInCart < stockValue) onQuantityChange(product, quantityInCart + 1);
+    if (allowAnyQuantity || quantityInCart < stockValue) onQuantityChange(product, quantityInCart + 1);
   };
 
   const handleDecrement = (e: React.MouseEvent) => {
@@ -92,7 +94,7 @@ export function ProductCard({
     if (product.hasSizes) return;
     const val = e.target.value === '' ? 0 : parseInt(e.target.value);
     if (isNaN(val)) return;
-    const clampedVal = Math.max(0, Math.min(val, stockValue));
+    const clampedVal = allowAnyQuantity ? Math.max(0, val) : Math.max(0, Math.min(val, stockValue));
     if (onQuantityChange) onQuantityChange(product, clampedVal);
   };
 
@@ -100,7 +102,8 @@ export function ProductCard({
     <Card
       className={cn(
         "group cursor-pointer transition-all duration-500 hover:shadow-2xl hover:-translate-y-2 border-slate-100 rounded-[2rem] p-4 flex flex-col gap-4 bg-white border relative overflow-hidden h-full min-h-[380px]",
-        isOutOfStock && "opacity-70 grayscale",
+        isOutOfStock && !allowAnyQuantity && "opacity-70 grayscale",
+        isOutOfStock && allowAnyQuantity && "border-dashed border-amber-200",
         quantityInCart > 0 && "ring-2 ring-primary border-primary/20 bg-primary/5 shadow-2xl scale-[1.02]"
       )}
       onClick={() => onSelect(product)}
@@ -217,7 +220,7 @@ export function ProductCard({
           )}
         </div>
 
-        {onQuantityChange && !isOutOfStock ? (
+        {onQuantityChange && (!isOutOfStock || allowAnyQuantity) ? (
           <div className="flex items-center gap-1 bg-white border-2 border-slate-100 rounded-2xl p-1 shadow-xl h-10 group-hover:border-primary/20 transition-all" onClick={(e) => e.stopPropagation()}>
             <Button 
                 variant="ghost" 
@@ -246,7 +249,7 @@ export function ProductCard({
                     }
                 }}
                 min={0}
-                max={stockValue}
+                max={allowAnyQuantity ? undefined : stockValue}
             />
 
             <Button 
@@ -254,7 +257,7 @@ export function ProductCard({
                 size="icon" 
                 className="h-7 w-7 rounded-lg text-slate-400 hover:text-emerald-500 hover:bg-emerald-50 active:scale-90 transition-all" 
                 onClick={handleIncrement} 
-                disabled={quantityInCart >= stockValue}
+                disabled={!allowAnyQuantity && quantityInCart >= stockValue}
             >
                 <Plus className="h-3 w-3" />
             </Button>

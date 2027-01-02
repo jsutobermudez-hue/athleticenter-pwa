@@ -5,7 +5,8 @@ import { quoteMessage } from '@/lib/whatsapp-templates';
 import { sendWhatsAppWithFeedback } from '@/lib/whatsapp-client';
 import type { User, Quote, QuoteStatus } from '@/lib/definitions';
 import { useCollection, useFirestore, useMemoFirebase } from '@/firebase';
-import { collection, query, where, limit, Timestamp, addDoc, serverTimestamp } from 'firebase/firestore';
+import { useCatalog } from '@/firebase/catalog-context';
+import { collection, query, where, limit, Timestamp, serverTimestamp, getDocs, writeBatch, doc } from 'firebase/firestore';
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/components/ui/accordion';
 import { Skeleton } from '@/components/ui/skeleton';
 import { QuoteSheetController } from './QuoteSheetController';
@@ -14,13 +15,14 @@ import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { format, differenceInDays } from 'date-fns';
+import { format, differenceInDays, addDays } from 'date-fns';
 import { es } from 'date-fns/locale';
-import { cn } from '@/lib/utils';
+import { cn, generateSecureEntityCode } from '@/lib/utils';
 import { FileEdit, Send, History, Calendar, Search, AlertTriangle, SortAsc, SortDesc, ClipboardList, Save, MessageCircle, Eye, DollarSign, Award, Copy } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useToast } from '@/hooks/use-toast';
 import { formatVenezuelaPhoneE164 } from '@/lib/whatsapp-gateway';
+import { generateQuotePDF } from '@/lib/pdf-generator';
 
 function DashboardMetricCard({
   title,
@@ -63,6 +65,7 @@ function DashboardMetricCard({
 
 function QuoteCard({ quote, onSelect }: { quote: Quote; onSelect: (q: Quote) => void }) {
     const firestore = useFirestore();
+    const { products: catalogProducts } = useCatalog();
     const { toast } = useToast();
 
     const getStatusColor = (status: QuoteStatus) => {
@@ -78,22 +81,121 @@ function QuoteCard({ quote, onSelect }: { quote: Quote; onSelect: (q: Quote) => 
     };
     const statusColor = getStatusColor(quote.status);
 
-    const validUntilDate = (quote as any).validUntil;
+    const validUntilDate = quote.expiryDate || (quote as any).validUntil;
     const daysToExpire = validUntilDate && typeof validUntilDate.toDate === 'function' ? differenceInDays(validUntilDate.toDate(), new Date()) : null;
     const isAboutToExpire = daysToExpire !== null && daysToExpire >= 0 && daysToExpire <= 2 && ['Enviada', 'Borrador'].includes(quote.status);
 
-    const handleSendWhatsAppQuote = (e: React.MouseEvent) => {
+    const loadEnrichedItems = async () => {
+        const catalogMap = new Map(catalogProducts.map(p => [p.id, p]));
+        let rawItems: any[] = [];
+        if (firestore) {
+            try {
+                const snap = await getDocs(collection(firestore, 'quotes', quote.id, 'quoteItems'));
+                rawItems = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+            } catch (err) {
+                console.warn('[Quote WA] Error al leer quoteItems:', err);
+            }
+        }
+        if (rawItems.length === 0 && Array.isArray((quote as any).items)) {
+            rawItems = (quote as any).items;
+        }
+        return rawItems.map(it => ({
+            ...it,
+            product: it.product || catalogMap.get(it.productId) || { id: it.productId, name: it.productName || 'EQUIPO', sku: it.sku || it.productId || 'N/A', price: it.unitPrice || 0 }
+        }));
+    };
+
+    const handleSendWhatsAppQuote = async (e: React.MouseEvent) => {
         e.stopPropagation();
         const cleanPhone = formatVenezuelaPhoneE164(quote.customerPhone || '');
-        const itemsCount = ((quote as any).items || []).length;
+        const enrichedItems = await loadEnrichedItems();
+        const itemsCount = enrichedItems.length;
+
+        let pdfBase64: string | undefined = undefined;
+        try {
+            pdfBase64 = await generateQuotePDF({
+                quoteId: quote.id,
+                customerName: quote.customerName || 'Cliente',
+                customerRif: quote.customerRif,
+                quoteItems: enrichedItems,
+                salespersonName: quote.salespersonName,
+                expiryDate: validUntilDate,
+                quote,
+                autoSave: false
+            });
+        } catch (pdfErr) {
+            console.warn('[Quote PDF WA] Error:', pdfErr);
+        }
         
         const validUntilLabel = validUntilDate && typeof validUntilDate.toDate === 'function' ? format(validUntilDate.toDate(), 'dd/MM/yyyy') : undefined;
         sendWhatsAppWithFeedback({
             phone: cleanPhone,
-            message: quoteMessage({ customerName: quote.customerName, quoteId: quote.id, itemsCount, total: quote.totalAmount, validUntil: validUntilLabel }),
+            message: quoteMessage({ customerName: quote.customerName || 'Cliente', quoteId: quote.id, itemsCount, total: quote.totalAmount || 0, validUntil: validUntilLabel }),
+            pdfBase64,
+            fileName: `Cotizacion_${quote.id.substring(0, 8)}.pdf`,
             module: 'quotes',
             quoteId: quote.id,
         });
+    };
+
+    const handleDuplicateQuote = async (e: React.MouseEvent) => {
+        e.stopPropagation();
+        if (!firestore) return;
+        try {
+            const rawName = (quote.customerName || 'Cliente').trim();
+            const acronym = rawName.substring(0, 3).toUpperCase().replace(/[^A-Z]/g, 'X');
+            const newQuoteId = generateSecureEntityCode('BORR', acronym);
+
+            const itemsSnap = await getDocs(collection(firestore, 'quotes', quote.id, 'quoteItems'));
+            const legacyItems = Array.isArray((quote as any).items) ? (quote as any).items : [];
+            const sourceItems = itemsSnap.docs.length > 0
+                ? itemsSnap.docs.map(d => d.data())
+                : legacyItems;
+
+            const qAny = quote as any;
+            const batch = writeBatch(firestore);
+            const newQuoteRef = doc(firestore, 'quotes', newQuoteId);
+
+            batch.set(newQuoteRef, {
+                id: newQuoteId,
+                customerId: quote.customerId || '',
+                customerName: rawName,
+                customerRif: quote.customerRif || '',
+                customerPhone: quote.customerPhone || '',
+                totalAmount: quote.totalAmount || 0,
+                status: 'Borrador',
+                salespersonId: quote.salespersonId,
+                salespersonName: quote.salespersonName,
+                quoteDate: serverTimestamp(),
+                expiryDate: Timestamp.fromDate(addDays(new Date(), 15)),
+                bcvDiscountSnapshot: qAny.bcvDiscountSnapshot ?? 25,
+                earlyPayment7dSnapshot: qAny.earlyPayment7dSnapshot ?? 10,
+                earlyPayment15dSnapshot: qAny.earlyPayment15dSnapshot ?? 5,
+                bcvRateSnapshot: qAny.bcvRateSnapshot ?? 65.50,
+                isNetPrice: Boolean(qAny.isNetPrice),
+                createdAt: serverTimestamp(),
+                updatedAt: serverTimestamp()
+            });
+
+            for (const it of sourceItems) {
+                const itemRef = doc(collection(firestore, `quotes/${newQuoteId}/quoteItems`));
+                batch.set(itemRef, {
+                    productId: it.productId || it.id || '',
+                    quantity: Number(it.quantity) || 1,
+                    unitPrice: Number(it.unitPrice ?? it.price) || 0,
+                    size: it.size || null,
+                    customerId: quote.customerId || '',
+                    salespersonId: quote.salespersonId,
+                    createdAt: serverTimestamp()
+                });
+            }
+
+            await batch.commit();
+            toast({ title: "Cotización Duplicada", description: `Borrador #${newQuoteId} creado con ${sourceItems.length} ítem(s).` });
+        } catch (err: any) {
+            console.error('[DuplicateQuote] Error:', err);
+            toast({ variant: 'destructive', title: "Fallo al duplicar", description: err?.message || 'No se pudo duplicar la cotización.' });
+        }
     };
 
     return (
@@ -116,15 +218,15 @@ function QuoteCard({ quote, onSelect }: { quote: Quote; onSelect: (q: Quote) => 
                 </div>
             </div>
             <div className="space-y-1.5">
-                <p className="text-[11px] font-black uppercase truncate leading-tight text-slate-900">{quote.customerName}</p>
+                <p className="text-[11px] font-black uppercase truncate leading-tight text-slate-900">{quote.customerName || 'Cliente'}</p>
                 <p className="text-[8px] text-slate-400 font-bold uppercase flex items-center gap-1.5">
-                    <Calendar className="h-3 w-3" /> {quote.quoteDate ? format(quote.quoteDate.toDate(), 'dd MMM, yy', { locale: es }) : '...'}
+                    <Calendar className="h-3 w-3" /> {quote.quoteDate && typeof quote.quoteDate.toDate === 'function' ? format(quote.quoteDate.toDate(), 'dd MMM, yy', { locale: es }) : '...'}
                 </p>
             </div>
             <div className="pt-2 border-t border-dashed border-slate-100 flex justify-between items-center mt-auto gap-2">
                 <div className="space-y-0.5">
                     <p className="text-[7px] font-black text-slate-400 uppercase tracking-widest">INVERSIÓN EST.</p>
-                    <p className="text-sm font-black text-slate-900 leading-none">${quote.totalAmount.toFixed(2)}</p>
+                    <p className="text-sm font-black text-slate-900 leading-none">${(quote.totalAmount || 0).toFixed(2)}</p>
                 </div>
                 <div className="flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
                     <Button 
@@ -138,31 +240,7 @@ function QuoteCard({ quote, onSelect }: { quote: Quote; onSelect: (q: Quote) => 
                         variant="outline" 
                         size="icon" 
                         title="Duplicar propuesta"
-                        onClick={async (e) => {
-                            e.stopPropagation();
-                            if (!firestore) return;
-                            try {
-                                await addDoc(collection(firestore, 'quotes'), {
-                                    customerId: quote.customerId,
-                                    customerName: quote.customerName,
-                                    customerPhone: quote.customerPhone || '',
-                                    items: (quote as any).items || [],
-                                    subtotal: (quote as any).subtotal || quote.totalAmount,
-                                    tax: (quote as any).tax || 0,
-                                    totalAmount: quote.totalAmount,
-                                    status: 'Borrador',
-                                    salespersonId: quote.salespersonId,
-                                    salespersonName: quote.salespersonName,
-                                    quoteDate: serverTimestamp(),
-                                    validUntil: Timestamp.fromDate(new Date(Date.now() + 15 * 24 * 60 * 60 * 1000)),
-                                    createdAt: serverTimestamp(),
-                                    createdBy: quote.salespersonId
-                                });
-                                toast({ title: "Cotización Duplicada", description: "Borrador de propuesta creado." });
-                            } catch (err: any) {
-                                toast({ variant: 'destructive', title: "Fallo al duplicar" });
-                            }
-                        }}
+                        onClick={handleDuplicateQuote}
                         className="h-8 w-8 rounded-xl border-slate-200 text-slate-600 hover:bg-slate-50"
                     >
                         <Copy className="h-3.5 w-3.5" />
@@ -240,7 +318,7 @@ export default function UserQuotesView({ currentUser }: { currentUser: User }) {
         if (term) {
             items = items.filter(q => 
                 q.id.toLowerCase().includes(term) || 
-                q.customerName.toLowerCase().includes(term) ||
+                (q.customerName || '').toLowerCase().includes(term) ||
                 (q.customerRif || '').toLowerCase().includes(term)
             );
         }

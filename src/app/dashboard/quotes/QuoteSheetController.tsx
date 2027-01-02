@@ -113,14 +113,23 @@ export function QuoteSheetController({ quote, onOpenChange }: { quote: Quote, on
     };
 
     const handleContinueDraft = () => {
-        if (!quote || !currentUser || itemsWithProductData.length === 0) return;
+        if (!quote || !currentUser) return;
         const draftKey = `quote_draft_${currentUser.id}`;
         localStorage.setItem(draftKey, JSON.stringify({
             items: itemsWithProductData,
-            customerId: quote.customerId,
+            customerId: quote.customerId || '',
             updatedAt: new Date().toISOString()
         }));
-        router.push('/dashboard/quotes/new');
+        if (itemsWithProductData.length === 0) {
+            toast({
+                title: 'Borrador abierto sin ítems',
+                description: 'Este borrador no tenía productos guardados. Puedes añadirlos ahora.'
+            });
+        }
+        const targetUrl = quote.customerId
+            ? `/dashboard/quotes/new?customerId=${encodeURIComponent(quote.customerId)}`
+            : '/dashboard/quotes/new';
+        router.push(targetUrl);
         onOpenChange(false);
     };
 
@@ -165,7 +174,8 @@ export function QuoteSheetController({ quote, onOpenChange }: { quote: Quote, on
                 expiryDate: quote.expiryDate, 
                 companyProfile,
                 globalSettings,
-                bcvRate: globalSettings?.bcvRate || 65.50
+                bcvRate: globalSettings?.bcvRate || 65.50,
+                quote
             });
 
         } catch (e) {

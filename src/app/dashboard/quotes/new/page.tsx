@@ -1,18 +1,19 @@
 
 'use client';
 
-import React, { useState, useMemo, useEffect, Suspense } from 'react';
-import { useRouter } from 'next/navigation';
+import React, { useState, useMemo, useEffect, useRef, Suspense } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { useCollection, useFirestore, useMemoFirebase, useUser, useDoc, errorEmitter, FirestorePermissionError } from '@/firebase';
 import { useCatalog } from '@/firebase/catalog-context';
 import { collection, query, where, doc, serverTimestamp, writeBatch, limit, Timestamp, getDocs } from 'firebase/firestore';
-import type { Product, Customer, QuoteItemClient, Offer, FinancialSettings } from '@/lib/definitions';
+import type { Product, Customer, QuoteItemClient, Offer, FinancialSettings, User as AppUser } from '@/lib/definitions';
 
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { ScrollArea } from '@/components/ui/scroll-area';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useToast } from '@/hooks/use-toast';
 import { cn, generateSecureEntityCode } from '@/lib/utils';
 import { 
@@ -51,18 +52,22 @@ export const dynamic = 'force-dynamic';
 
 function NewQuoteForm() {
     const router = useRouter();
+    const searchParams = useSearchParams();
     const { toast } = useToast();
     const firestore = useFirestore();
     const { profile: currentUser, customerProfile, isUserLoading } = useUser();
 
     const [quoteItems, setQuoteItems] = useState<QuoteItemClient[]>([]);
     const [selectedCustomerId, setSelectedCustomerId] = useState('');
+    const [selectedSalespersonId, setSelectedSalespersonId] = useState('');
+    const [quoteNotes, setQuoteNotes] = useState('');
     const [isCustomerPopoverOpen, setIsCustomerPopoverOpen] = useState(false);
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [isSavingDraft, setIsSavingDraft] = useState(false);
     const [productForDetails, setProductForDetails] = useState<Product | null>(null);
     const [productForSizes, setProductForSizes] = useState<Product | null>(null);
     const [searchTerm, setSearchTerm] = useState('');
+    const draftHydratedRef = useRef(false);
 
     // --- GUARDIA DE NAVEGACIÓN ---
     useEffect(() => {
@@ -92,37 +97,71 @@ function NewQuoteForm() {
     const customersQuery = useMemoFirebase(() => {
         if (isUserLoading || !firestore || !currentUser) return null;
         const customersRef = collection(firestore, 'customers');
-        if (isSalesperson) return query(customersRef, where('assignedSalespersonId', '==', currentUser.id), limit(100));
-        if (canManage) return query(customersRef, limit(100));
+        if (isSalesperson) return query(customersRef, where('assignedSalespersonId', '==', currentUser.id), limit(300));
+        if (canManage) return query(customersRef, limit(500));
         return null;
     }, [firestore, currentUser, isSalesperson, canManage, isUserLoading]);
     const { data: customers } = useCollection<Customer>(customersQuery);
 
+    const sortedCustomers = useMemo(() => {
+        return [...(customers || [])].sort((a, b) => (a.razonSocial || '').localeCompare(b.razonSocial || ''));
+    }, [customers]);
+
+    const usersQuery = useMemoFirebase(() => {
+        if (isUserLoading || !firestore || !currentUser || !canManage) return null;
+        return query(collection(firestore, 'users'), limit(200));
+    }, [firestore, currentUser, canManage, isUserLoading]);
+    const { data: allUsers } = useCollection<AppUser>(usersQuery);
+
+    const salespeople = useMemo(() => {
+        if (!allUsers) return [];
+        return allUsers
+            .filter(u => ['ventas', 'admin', 'gerencia', 'superadmin'].includes(u.role) && u.status !== 'Inactivo')
+            .sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+    }, [allUsers]);
+
+    useEffect(() => {
+        if (!selectedCustomerId || !customers || !currentUser) return;
+        const cust = customers.find(c => c.id === selectedCustomerId);
+        if (cust?.assignedSalespersonId) {
+            setSelectedSalespersonId(cust.assignedSalespersonId);
+        } else if (canManage) {
+            setSelectedSalespersonId(currentUser.id);
+        }
+    }, [selectedCustomerId, customers, currentUser, canManage]);
+
     const DRAFT_KEY = useMemo(() => currentUser ? `quote_draft_${currentUser.id}` : null, [currentUser]);
 
     useEffect(() => {
-        if (!isUserLoading && currentUser && DRAFT_KEY) {
+        if (!isUserLoading && currentUser && DRAFT_KEY && !draftHydratedRef.current) {
+            draftHydratedRef.current = true;
             const saved = localStorage.getItem(DRAFT_KEY);
             if (saved) {
                 try {
-                    const { items, customerId } = JSON.parse(saved);
-                    if (items.length > 0 && quoteItems.length === 0) {
-                        setQuoteItems(items);
-                        if (customerId) setSelectedCustomerId(customerId);
+                    const parsed = JSON.parse(saved);
+                    if (Array.isArray(parsed?.items) && parsed.items.length > 0) {
+                        setQuoteItems(parsed.items);
                     }
-                } catch (e) {}
+                    if (parsed?.customerId && !isClient) {
+                        setSelectedCustomerId(parsed.customerId);
+                    }
+                } catch (e) {
+                    console.warn('[NewQuote] Borrador local inválido, limpiando.', e);
+                    localStorage.removeItem(DRAFT_KEY);
+                }
             }
         }
-    }, [isUserLoading, currentUser, DRAFT_KEY]);
+    }, [isUserLoading, currentUser, DRAFT_KEY, isClient]);
 
     useEffect(() => {
-        if (DRAFT_KEY && (quoteItems.length > 0 || selectedCustomerId)) {
+        if (!draftHydratedRef.current || !DRAFT_KEY) return;
+        if (quoteItems.length > 0 || selectedCustomerId) {
             localStorage.setItem(DRAFT_KEY, JSON.stringify({
                 items: quoteItems,
                 customerId: selectedCustomerId,
                 updatedAt: new Date().toISOString()
             }));
-        } else if (DRAFT_KEY) {
+        } else {
             localStorage.removeItem(DRAFT_KEY);
         }
     }, [quoteItems, selectedCustomerId, DRAFT_KEY]);
@@ -132,6 +171,13 @@ function NewQuoteForm() {
             setSelectedCustomerId(currentUser.associatedCustomerId || currentUser.id);
         }
     }, [isClient, currentUser]);
+
+    useEffect(() => {
+        const customerParam = searchParams.get('customer') || searchParams.get('customerId');
+        if (customerParam && !isClient) {
+            setSelectedCustomerId(customerParam);
+        }
+    }, [searchParams, isClient]);
 
     const filteredInventory = useMemo(() => {
         if (!inventory) return [];
@@ -203,97 +249,137 @@ function NewQuoteForm() {
         if (isCloudDraft) setIsSavingDraft(true); else setIsSubmitting(true);
         
         const selectedCustomer = isClient ? customerProfile : customers?.find(c => c.id === selectedCustomerId);
-        const rawName = selectedCustomer?.razonSocial || (selectedCustomer as any)?.name || currentUser.name || 'N/A';
+        const rawName = selectedCustomer?.razonSocial || (selectedCustomer as any)?.name || currentUser.name || 'Cliente';
         const customerName = rawName.trim();
+        const customerRif = selectedCustomer?.rif || '';
+        const customerPhone = selectedCustomer?.phone || '';
         const prefix = isCloudDraft ? 'BORR' : 'C';
         const customerAcronym = customerName.substring(0, 3).toUpperCase().replace(/[^A-Z]/g, 'X');
         const finalQuoteId = generateSecureEntityCode(prefix, customerAcronym);
-        
-        const salespersonId = isSalesperson ? currentUser.id : (selectedCustomer?.assignedSalespersonId || currentUser.id);
-        const salespersonName = isSalesperson ? currentUser.name : (selectedCustomer?.assignedSalespersonName || currentUser.name);
+
+        const chosenSalesperson = salespeople.find(u => u.id === selectedSalespersonId);
+        const salespersonId = isSalesperson
+            ? currentUser.id
+            : (chosenSalesperson?.id || selectedCustomer?.assignedSalespersonId || currentUser.id);
+        const salespersonName = (
+            isSalesperson
+                ? currentUser.name
+                : (chosenSalesperson?.name || selectedCustomer?.assignedSalespersonName || currentUser.name || currentUser.email || 'Administración')
+        ).trim();
 
         const batch = writeBatch(firestore);
         const quoteRef = doc(firestore, 'quotes', finalQuoteId);
 
-        const safeTotal = isNaN(totalAmount) ? 0 : totalAmount;
+        const safeTotal = Number.isFinite(totalAmount) ? totalAmount : 0;
+        const hasNetOrPromoItems = quoteItems.some(i =>
+            (i as any).isNetPrice ||
+            (i.product?.price && i.unitPrice < i.product.price) ||
+            (i.product as any)?.isNetPrice ||
+            !!(i.product as any)?.promoName
+        );
+        const effectiveBcvDiscount = hasNetOrPromoItems
+            ? 0
+            : (globalSettings?.defaultBcvDiscount !== undefined ? globalSettings.defaultBcvDiscount : 25);
 
-        const quoteData = {
+        const quoteData: Record<string, any> = {
             id: finalQuoteId,
             customerId: selectedCustomerId,
-            customerName: customerName,
-            customerPhone: selectedCustomer?.phone || '',
+            customerName,
+            customerRif,
+            customerPhone,
             salespersonId,
             salespersonName,
             quoteDate: serverTimestamp(),
             expiryDate: Timestamp.fromDate(addDays(new Date(), 15)),
             totalAmount: safeTotal,
-            bcvDiscountSnapshot: globalSettings?.defaultBcvDiscount !== undefined ? globalSettings.defaultBcvDiscount : 25,
-            earlyPayment7dSnapshot: globalSettings?.earlyPayment7Days !== undefined ? globalSettings.earlyPayment7Days : 10,
-            earlyPayment15dSnapshot: 0,
+            isNetPrice: hasNetOrPromoItems,
+            bcvDiscountSnapshot: effectiveBcvDiscount,
+            earlyPayment7dSnapshot: hasNetOrPromoItems ? 0 : (globalSettings?.earlyPayment7Days ?? 10),
+            earlyPayment15dSnapshot: hasNetOrPromoItems ? 0 : (globalSettings?.earlyPayment15Days ?? 5),
             bcvRateSnapshot: globalSettings?.bcvRate || 65.50,
             status: isCloudDraft ? 'Borrador' : 'Enviada',
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp()
         };
 
+        if (quoteNotes.trim()) {
+            quoteData.notes = quoteNotes.trim();
+        }
+
         batch.set(quoteRef, quoteData);
 
-        for(const item of quoteItems) {
+        for (const item of quoteItems) {
             const itemRef = doc(collection(firestore, `quotes/${finalQuoteId}/quoteItems`));
             batch.set(itemRef, {
                 productId: item.productId,
-                quantity: item.quantity,
-                unitPrice: item.unitPrice,
-                size: item.size || null, 
+                quantity: Number(item.quantity) || 1,
+                unitPrice: Number(item.unitPrice) || 0,
+                size: item.size || null,
                 customerId: selectedCustomerId,
                 salespersonId,
                 createdAt: serverTimestamp()
             });
         }
 
+        const capturedCustomerId = selectedCustomerId;
+        const capturedInitiatorId = currentUser.id || 'system';
+        const capturedCustomerName = customerName;
+        const capturedSalespersonName = salespersonName;
+        const capturedTotal = safeTotal;
+
         batch.commit()
-            .then(async () => {
+            .then(() => {
                 if (DRAFT_KEY) localStorage.removeItem(DRAFT_KEY);
-                
+                toast({
+                    title: isCloudDraft ? 'Borrador Guardado' : 'Presupuesto Creado',
+                    description: `Folio #${finalQuoteId} registrado para ${capturedCustomerName}.`
+                });
+                router.push('/dashboard/quotes');
+
                 if (!isCloudDraft) {
-                    try {
-                        const clientUserIds: string[] = [selectedCustomerId];
+                    void (async () => {
                         try {
-                            const usersRef = collection(firestore, 'users');
-                            const q = query(usersRef, where('associatedCustomerId', '==', selectedCustomerId));
-                            const snap = await getDocs(q);
-                            snap.forEach(doc => {
-                                clientUserIds.push(doc.id);
+                            const clientUserIds: string[] = [capturedCustomerId];
+                            try {
+                                const usersRef = collection(firestore, 'users');
+                                const q = query(usersRef, where('associatedCustomerId', '==', capturedCustomerId));
+                                const snap = await getDocs(q);
+                                snap.forEach(d => {
+                                    clientUserIds.push(d.id);
+                                });
+                            } catch (e) {
+                                console.warn("[Notifications] Error al buscar usuarios asociados al cliente:", e);
+                            }
+
+                            await createAppNotifications(firestore, {
+                                category: 'Cotizaciones',
+                                title: '📝 Presupuesto Proforma Creado',
+                                message: `El vendedor ${capturedSalespersonName} ha generado la cotización #${finalQuoteId} para ${capturedCustomerName} por un total de $${capturedTotal.toFixed(2)}.`,
+                                link: `/dashboard/quotes?quote=${finalQuoteId}`,
+                                initiatorId: capturedInitiatorId,
+                                roles: ['admin', 'gerencia'],
+                                userIds: clientUserIds
                             });
                         } catch (e) {
-                            console.warn("[Notifications] Error al buscar usuarios asociados al cliente:", e);
+                            console.warn("[Notifications] Error al enviar notificación de nueva cotización:", e);
                         }
-
-                        await createAppNotifications(firestore, {
-                            category: 'Cotizaciones',
-                            title: '📝 Presupuesto Proforma Creado',
-                            message: `El vendedor ${salespersonName} ha generado la cotización #${finalQuoteId} para ${selectedCustomer?.razonSocial || 'Cliente'} por un total de $${safeTotal.toFixed(2)}.`,
-                            link: `/dashboard/quotes?quote=${finalQuoteId}`,
-                            initiatorId: currentUser?.id || 'system',
-                            roles: ['admin', 'gerencia'],
-                            userIds: clientUserIds
-                        });
-                    } catch (e) {
-                        console.warn("[Notifications] Error al enviar notificación de nueva cotización:", e);
-                    }
+                    })();
                 }
-
-                toast({ title: isCloudDraft ? 'Borrador Guardado' : 'Presupuesto Creado' });
-                router.push('/dashboard/quotes');
             })
-            .catch(async (serverError) => {
-                const permissionError = new FirestorePermissionError({ 
-                    path: `quotes/${finalQuoteId}`, 
-                    operation: 'create', 
-                    requestResourceData: quoteData 
-                });
-                errorEmitter.emit('permission-error', permissionError);
-                toast({ variant: 'destructive', title: 'Error de Sincronización', description: 'No se pudo guardar la cotización. Verifica tus permisos.' });
+            .catch((serverError: any) => {
+                console.error('[NewQuote] Error al guardar cotización:', serverError);
+                if (serverError?.code === 'permission-denied') {
+                    const permissionError = new FirestorePermissionError({
+                        path: `quotes/${finalQuoteId}`,
+                        operation: 'create',
+                        requestResourceData: quoteData
+                    });
+                    errorEmitter.emit('permission-error', permissionError);
+                }
+                const errorDescription = serverError?.code
+                    ? `No se pudo guardar (${serverError.code}): ${serverError.message || ''}`
+                    : 'No se pudo guardar la cotización. Revisa tu conexión.';
+                toast({ variant: 'destructive', title: 'Error de Sincronización', description: errorDescription });
             })
             .finally(() => {
                 setIsSavingDraft(false);
@@ -306,14 +392,14 @@ function NewQuoteForm() {
     if (isUserLoading || isLoadingInventory) return <div className="flex h-screen items-center justify-center"><Loader2 className="animate-spin text-primary h-10 w-10" /></div>;
 
     return (
-        <div className={cn("flex flex-col gap-4 w-full animate-in fade-in-50 duration-500 overflow-hidden relative")}>
+        <div className={cn("flex flex-col gap-4 w-full animate-in fade-in-50 duration-500 overflow-x-clip relative")}>
             <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 px-2 shrink-0">
                 <div className="flex items-center gap-3">
                     <Button variant="ghost" size="icon" onClick={() => router.back()} className="h-8 w-8 rounded-full"><ArrowLeft className="h-4 w-4" /></Button>
                     <h1 className="text-xl font-black uppercase tracking-tighter text-slate-900 leading-none">Nueva Cotización</h1>
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                     <Button 
                         variant="outline" 
                         disabled={isSavingDraft || isSubmitting || quoteItems.length === 0} 
@@ -322,6 +408,21 @@ function NewQuoteForm() {
                     >
                         {isSavingDraft ? <Loader2 className="h-3.5 w-3.5 animate-spin mr-2" /> : <Save className="h-3.5 w-3.5 mr-2" />} Borrador
                     </Button>
+
+                    {canManage && salespeople.length > 0 && (
+                        <Select value={selectedSalespersonId} onValueChange={setSelectedSalespersonId}>
+                            <SelectTrigger className="h-11 w-[210px] rounded-xl border-2 border-slate-200 bg-white font-black uppercase text-[10px] tracking-wider text-slate-800">
+                                <SelectValue placeholder="VENDEDOR ASIGNADO..." />
+                            </SelectTrigger>
+                            <SelectContent>
+                                {salespeople.map(sp => (
+                                    <SelectItem key={sp.id} value={sp.id} className="text-[11px] font-bold uppercase">
+                                        {sp.name} ({sp.role})
+                                    </SelectItem>
+                                ))}
+                            </SelectContent>
+                        </Select>
+                    )}
 
                     {!isClient && (
                         <Popover open={isCustomerPopoverOpen} onOpenChange={setIsCustomerPopoverOpen}>
@@ -334,7 +435,7 @@ function NewQuoteForm() {
                                     )}
                                 >
                                     <ClipboardList className="mr-2 h-4 w-4" />
-                                    {selectedCustomerId ? (selectedCustomerData?.razonSocial || 'Cargando...') : "ELEGIR CUENTA..."}
+                                    {selectedCustomerId ? (selectedCustomerData?.razonSocial || 'Cuenta Seleccionada') : "ELEGIR CUENTA..."}
                                     <ChevronsUpDown className="ml-2 h-3 w-3 opacity-50" />
                                 </Button>
                             </PopoverTrigger>
@@ -344,10 +445,10 @@ function NewQuoteForm() {
                                     <CommandList>
                                         <CommandEmpty className="p-6 text-center text-[10px] font-black uppercase text-slate-400">Sin resultados.</CommandEmpty>
                                         <CommandGroup className="p-2">
-                                            {customers?.map(c => (
+                                            {sortedCustomers.map(c => (
                                                 <CommandItem 
                                                     key={c.id} 
-                                                    value={c.razonSocial + " " + c.rif} 
+                                                    value={`${c.razonSocial || ''} ${c.rif || ''} ${c.id}`} 
                                                     onSelect={() => { setSelectedCustomerId(c.id!); setIsCustomerPopoverOpen(false); }} 
                                                     className="rounded-xl p-3 cursor-pointer"
                                                 >
@@ -421,15 +522,37 @@ function NewQuoteForm() {
                                     </div>
                                 )}
 
-                                <Button 
-                                    type="button"
-                                    className="w-full sm:w-auto h-12 px-10 font-black uppercase tracking-[0.25em] shadow-xl rounded-xl bg-slate-900 hover:bg-primary transition-all text-white active:scale-95 text-[10px]" 
-                                    disabled={isSubmitting || isSavingDraft || quoteItems.length === 0 || !selectedCustomerId} 
-                                    onClick={() => processQuote(false)}
-                                >
-                                    {isSubmitting ? <Loader2 className="h-4 w-4 animate-spin" /> : "Generar Cotización"}
-                                </Button>
+                                <div className="flex flex-col items-end gap-1 w-full sm:w-auto">
+                                    <Button 
+                                        type="button"
+                                        className="w-full sm:w-auto h-12 px-10 font-black uppercase tracking-[0.25em] shadow-xl rounded-xl bg-slate-900 hover:bg-primary transition-all text-white active:scale-95 text-[10px]" 
+                                        disabled={isSubmitting || isSavingDraft || quoteItems.length === 0 || !selectedCustomerId} 
+                                        onClick={() => processQuote(false)}
+                                    >
+                                        {isSubmitting ? <Loader2 className="h-4 w-4 animate-spin" /> : "Generar Cotización"}
+                                    </Button>
+                                    {!selectedCustomerId ? (
+                                        <span className="text-[9px] font-black uppercase text-amber-600">
+                                            Selecciona un cliente arriba
+                                        </span>
+                                    ) : quoteItems.length === 0 ? (
+                                        <span className="text-[9px] font-black uppercase text-slate-400">
+                                            Agrega al menos 1 producto
+                                        </span>
+                                    ) : null}
+                                </div>
                             </div>
+
+                            {!isClient && (
+                                <div className="px-4 sm:px-6 pb-4 pt-0">
+                                    <Input
+                                        placeholder="NOTA / OBSERVACIÓN DE LA COTIZACIÓN (OPCIONAL)..."
+                                        value={quoteNotes}
+                                        onChange={(e) => setQuoteNotes(e.target.value)}
+                                        className="h-9 rounded-xl bg-slate-50 border-slate-200 text-[10px] font-bold uppercase"
+                                    />
+                                </div>
+                            )}
 
                             <AccordionContent className="bg-slate-50/50 border-t border-slate-100">
                                 <ScrollArea className="max-h-[250px]">
@@ -486,13 +609,26 @@ function NewQuoteForm() {
                                 key={product.id} product={product} onSelect={setProductForDetails} bcvDiscount={bcvDiscount}
                                 quantityInCart={quoteItems.filter(i => i.productId === product.id).reduce((s, i) => s + i.quantity, 0)}
                                 onQuantityChange={handleQuickQuantityChange}
+                                allowAnyQuantity={true}
                             />
                         ))}
                     </div>
                 ) : (
-                    <div className="h-60 flex flex-col items-center justify-center opacity-20 p-12 text-center">
-                        <ClipboardList className="h-16 w-16 mb-4" />
-                        <p className="font-black uppercase tracking-[0.3em] text-xs">Seleccione una cuenta para iniciar la prospección</p>
+                    <div className="min-h-[260px] flex flex-col items-center justify-center p-12 text-center gap-4 rounded-[2rem] border-2 border-dashed border-slate-200 bg-slate-50/60">
+                        <div className="p-4 rounded-2xl bg-primary/10 text-primary">
+                            <ClipboardList className="h-10 w-10" />
+                        </div>
+                        <div className="space-y-1">
+                            <p className="font-black uppercase tracking-[0.25em] text-xs text-slate-800">Selecciona una cuenta para iniciar la prospección</p>
+                            <p className="text-[11px] font-medium text-slate-500">Elige un cliente para habilitar el catálogo y generar la cotización (incluye productos bajo pedido).</p>
+                        </div>
+                        <Button
+                            type="button"
+                            onClick={() => setIsCustomerPopoverOpen(true)}
+                            className="h-11 px-6 rounded-xl bg-slate-900 hover:bg-primary text-white font-black uppercase text-[10px] tracking-widest shadow-lg"
+                        >
+                            <UserIcon className="mr-2 h-4 w-4" /> Elegir Cuenta
+                        </Button>
                     </div>
                 )}
             </ScrollArea>
@@ -528,21 +664,19 @@ function NewQuoteForm() {
                                 return (
                                     <div key={size} className={cn(
                                         "p-3 rounded-2xl border transition-all space-y-2 relative group",
-                                        isOutOfStock ? "bg-slate-100 opacity-60 border-slate-200" : "bg-white border-slate-200 hover:border-primary shadow-sm"
+                                        isOutOfStock ? "bg-amber-50/40 border-amber-200 hover:border-primary shadow-sm" : "bg-white border-slate-200 hover:border-primary shadow-sm"
                                     )}>
                                         <div className="flex items-center justify-between">
                                             <span className="text-xs font-black uppercase text-slate-900">Talla {size}</span>
-                                            <Badge variant={isOutOfStock ? "outline" : isLowStock ? "destructive" : "secondary"} className="text-[8px] font-black uppercase px-1.5 h-4">
-                                                {isOutOfStock ? "Agotado" : `${stock} disp.`}
+                                            <Badge variant={isOutOfStock ? "outline" : isLowStock ? "destructive" : "secondary"} className={cn("text-[8px] font-black uppercase px-1.5 h-4", isOutOfStock && "border-amber-300 text-amber-700")}>
+                                                {isOutOfStock ? "Bajo pedido" : `${stock} disp.`}
                                             </Badge>
                                         </div>
                                         <Input 
                                             type="number" 
                                             min="0" 
-                                            max={stock} 
-                                            disabled={isOutOfStock}
                                             value={isNaN(currentQty) ? "" : (currentQty || 0)} 
-                                            onChange={(e) => handleQuickQuantityChange(productForSizes!, e.target.value === "" ? 0 : Number(e.target.value), size)} 
+                                            onChange={(e) => handleQuickQuantityChange(productForSizes!, e.target.value === "" ? 0 : Math.max(0, Number(e.target.value)), size)} 
                                             className="h-11 text-center font-black text-lg rounded-xl bg-slate-50 border-none shadow-inner" 
                                         />
                                     </div>
