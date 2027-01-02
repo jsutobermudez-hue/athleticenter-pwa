@@ -50,42 +50,70 @@ export function CatalogProvider({ children }: { children: React.ReactNode }) {
       return;
     }
 
+    let isMounted = true;
+    let hasResolved = false;
+
     setIsLoading(true);
     const q = collection(firestore, 'products');
+
+    const applySnapshot = (snapshot: { forEach: (cb: (doc: { id: string; data: () => unknown }) => void) => void }) => {
+      if (!isMounted) return;
+      hasResolved = true;
+      const list: Product[] = [];
+      snapshot.forEach((doc) => {
+        const normalized = normalizeCatalogProduct(doc.id, doc.data() as Record<string, unknown>);
+        if (normalized) list.push(normalized);
+      });
+      // Sort by SKU in memory to avoid query indexing errors in Firestore
+      list.sort((a, b) => String(a.sku || '').localeCompare(String(b.sku || '')));
+      setProducts(list);
+      setIsLoading(false);
+    };
+
+    const slowStreamTimer = setTimeout(async () => {
+      if (hasResolved || !isMounted) return;
+      try {
+        const snapshot = await getDocs(q);
+        if (!hasResolved && isMounted) {
+          applySnapshot(snapshot);
+        }
+      } catch {
+        // Ignorado aquí; el handler de error o el hardUnlockTimer liberará isLoading
+      }
+    }, 1800);
+
+    const hardUnlockTimer = setTimeout(() => {
+      if (!hasResolved && isMounted) {
+        setIsLoading(false);
+      }
+    }, 4000);
     
     const unsubscribe = onSnapshot(
       q,
       (snapshot) => {
-        const list: Product[] = [];
-        snapshot.forEach((doc) => {
-          const normalized = normalizeCatalogProduct(doc.id, doc.data() as Record<string, unknown>);
-          if (normalized) list.push(normalized);
-        });
-        // Sort by SKU in memory to avoid query indexing errors in Firestore
-        list.sort((a, b) => String(a.sku || '').localeCompare(String(b.sku || '')));
-        setProducts(list);
-        setIsLoading(false);
+        applySnapshot(snapshot);
       },
       async (error) => {
         console.warn("[CatalogProvider] onSnapshot failed. Trying fallback getDocs...", error);
         try {
           const snapshot = await getDocs(q);
-          const list: Product[] = [];
-          snapshot.forEach((doc) => {
-            const normalized = normalizeCatalogProduct(doc.id, doc.data() as Record<string, unknown>);
-            if (normalized) list.push(normalized);
-          });
-          list.sort((a, b) => String(a.sku || '').localeCompare(String(b.sku || '')));
-          setProducts(list);
-          setIsLoading(false);
+          applySnapshot(snapshot);
         } catch (fallbackError) {
           console.error("Error in getDocs fallback for catalog:", fallbackError);
-          setIsLoading(false);
+          if (isMounted) {
+            hasResolved = true;
+            setIsLoading(false);
+          }
         }
       }
     );
 
-    return () => unsubscribe();
+    return () => {
+      isMounted = false;
+      clearTimeout(slowStreamTimer);
+      clearTimeout(hardUnlockTimer);
+      unsubscribe();
+    };
   }, [firestore, user]);
 
   const categories = useMemo(() => {

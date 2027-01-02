@@ -140,7 +140,28 @@ function NewQuoteForm() {
                 try {
                     const parsed = JSON.parse(saved);
                     if (Array.isArray(parsed?.items) && parsed.items.length > 0) {
-                        setQuoteItems(parsed.items);
+                        const sanitizedItems: QuoteItemClient[] = parsed.items
+                            .filter((item: any) =>
+                                item &&
+                                typeof item === 'object' &&
+                                typeof item.productId === 'string' &&
+                                item.product &&
+                                typeof item.product === 'object'
+                            )
+                            .map((item: any) => ({
+                                ...item,
+                                quantity: Math.max(1, Number(item.quantity) || 1),
+                                unitPrice: Number(item.unitPrice ?? item.product?.price) || 0,
+                                product: {
+                                    ...item.product,
+                                    name: item.product.name || item.product.sku || 'Producto'
+                                }
+                            }));
+                        if (sanitizedItems.length > 0) {
+                            setQuoteItems(sanitizedItems);
+                        } else {
+                            localStorage.removeItem(DRAFT_KEY);
+                        }
                     }
                     if (parsed?.customerId && !isClient) {
                         setSelectedCustomerId(parsed.customerId);
@@ -194,7 +215,7 @@ function NewQuoteForm() {
         return items;
     }, [inventory, searchTerm]);
 
-    const totalAmount = useMemo(() => quoteItems.reduce((sum, item) => sum + item.quantity * item.unitPrice, 0), [quoteItems]);
+    const totalAmount = useMemo(() => quoteItems.reduce((sum, item) => sum + (Number(item.quantity) || 0) * (Number(item.unitPrice) || 0), 0), [quoteItems]);
 
     const handleQuickQuantityChange = (product: Product, newQuantity: number, size?: string) => {
         const targetSize = size || null;
@@ -389,7 +410,7 @@ function NewQuoteForm() {
     
     const selectedCustomerData = isClient ? customerProfile : customers?.find(c => c.id === selectedCustomerId);
 
-    if (isUserLoading || isLoadingInventory) return <div className="flex h-screen items-center justify-center"><Loader2 className="animate-spin text-primary h-10 w-10" /></div>;
+    if (isUserLoading) return <div className="flex h-screen items-center justify-center"><Loader2 className="animate-spin text-primary h-10 w-10" /></div>;
 
     return (
         <div className={cn("flex flex-col gap-4 w-full animate-in fade-in-50 duration-500 overflow-x-clip relative")}>
@@ -561,9 +582,9 @@ function NewQuoteForm() {
                                             {quoteItems.map((item, idx) => (
                                                 <div key={`${item.productId}-${idx}`} className="flex justify-between items-center bg-white p-3 rounded-xl border border-slate-100 shadow-sm animate-in fade-in group">
                                                     <div className="min-w-0 flex-1">
-                                                        <p className="text-[10px] font-black uppercase truncate text-slate-800 leading-none">{item.product.name}</p>
+                                                        <p className="text-[10px] font-black uppercase truncate text-slate-800 leading-none">{item.product?.name || 'Producto'}</p>
                                                         <p className="text-[8px] font-bold text-primary uppercase tracking-widest mt-1">
-                                                            {item.quantity} un. {item.size && `[Talla: ${item.size}]`} x ${item.unitPrice.toFixed(2)}
+                                                            {item.quantity} un. {item.size && `[Talla: ${item.size}]`} x ${(Number(item.unitPrice) || 0).toFixed(2)}
                                                         </p>
                                                     </div>
                                                     <Button 
@@ -603,16 +624,23 @@ function NewQuoteForm() {
 
             <ScrollArea className="flex-1 px-2 pb-20">
                 {(selectedCustomerId || isClient) ? (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-4">
-                        {filteredInventory.map(product => (
-                            <ProductCard 
-                                key={product.id} product={product} onSelect={setProductForDetails} bcvDiscount={bcvDiscount}
-                                quantityInCart={quoteItems.filter(i => i.productId === product.id).reduce((s, i) => s + i.quantity, 0)}
-                                onQuantityChange={handleQuickQuantityChange}
-                                allowAnyQuantity={true}
-                            />
-                        ))}
-                    </div>
+                    isLoadingInventory && filteredInventory.length === 0 ? (
+                        <div className="min-h-[260px] flex flex-col items-center justify-center gap-3 p-12 text-center">
+                            <Loader2 className="animate-spin text-primary h-8 w-8" />
+                            <p className="font-black uppercase tracking-[0.25em] text-[10px] text-slate-500">Cargando catálogo...</p>
+                        </div>
+                    ) : (
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-4">
+                            {filteredInventory.map(product => (
+                                <ProductCard 
+                                    key={product.id} product={product} onSelect={setProductForDetails} bcvDiscount={bcvDiscount}
+                                    quantityInCart={quoteItems.filter(i => i.productId === product.id).reduce((s, i) => s + i.quantity, 0)}
+                                    onQuantityChange={handleQuickQuantityChange}
+                                    allowAnyQuantity={true}
+                                />
+                            ))}
+                        </div>
+                    )
                 ) : (
                     <div className="min-h-[260px] flex flex-col items-center justify-center p-12 text-center gap-4 rounded-[2rem] border-2 border-dashed border-slate-200 bg-slate-50/60">
                         <div className="p-4 rounded-2xl bg-primary/10 text-primary">

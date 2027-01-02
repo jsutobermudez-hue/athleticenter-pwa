@@ -126,7 +126,8 @@ export function AppSidebar() {
       user && firestore
         ? query(
             collection(firestore, `users/${user.uid}/notifications`),
-            where('isRead', '==', false)
+            where('isRead', '==', false),
+            limit(100)
           )
         : null,
     [user, firestore]
@@ -138,7 +139,8 @@ export function AppSidebar() {
       user && firestore
         ? query(
             collection(firestore, `users/${user.uid}/directMessages`),
-            where('isRead', '==', false)
+            where('isRead', '==', false),
+            limit(50)
           )
         : null,
     [user, firestore]

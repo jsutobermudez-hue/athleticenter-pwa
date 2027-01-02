@@ -42,7 +42,6 @@ export default function DashboardLayout({
   const firestore = useFirestore();
   const router = useRouter();
   const [mounted, setMounted] = useState(false);
-  const [isBootstrapping, setIsBootstrapping] = useState(true);
   const hasInitializedPush = useRef(false);
 
   useEffect(() => {
@@ -97,8 +96,6 @@ export default function DashboardLayout({
               }
           } catch (e) {
               console.warn("[Bootstrap] Ignorado por falta de permisos o conexión.");
-          } finally {
-              setIsBootstrapping(false);
           }
       };
 
@@ -158,7 +155,7 @@ export default function DashboardLayout({
     }
   }, [user, isUserLoading, router, mounted]);
 
-  if (!mounted || isUserLoading || isBootstrapping) return <LoadingScreen />;
+  if (!mounted || isUserLoading) return <LoadingScreen />;
   
   if (user && !profile) {
     return (
